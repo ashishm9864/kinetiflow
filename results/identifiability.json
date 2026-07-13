@@ -1,0 +1,166 @@
+{
+  "early_unknown_cf0": {
+    "names": [
+      "k_wash",
+      "k_on",
+      "k_off",
+      "B_max",
+      "alpha",
+      "beta",
+      "C_f0[0]",
+      "C_f0[1]",
+      "C_f0[2]",
+      "C_f0[3]"
+    ],
+    "rank": 9,
+    "n_parameters": 10,
+    "condition_number": null,
+    "condition_number_is_infinite": true,
+    "practical_rank_rtol": 1e-08,
+    "singular_values": [
+      2.5236521858878933,
+      1.155504374300329,
+      1.0000004664082764,
+      1.000000000000012,
+      0.4920347296950847,
+      0.23158021834984083,
+      0.016143853678719865,
+      0.0003932252421667249,
+      3.774260281882638e-05,
+      5.231354464322553e-13
+    ],
+    "null_directions": [
+      {
+        "relative_singular_value": 2.0729300549322777e-13,
+        "loadings": {
+          "k_wash": 9.304274331942448e-11,
+          "k_on": -0.8482647087796245,
+          "k_off": 1.774008588527239e-09,
+          "B_max": 0.8539092702246249,
+          "alpha": -1.0,
+          "beta": -4.38071039534478e-13,
+          "C_f0[0]": 0.09131200332625244,
+          "C_f0[1]": 0.18238865611114524,
+          "C_f0[2]": 0.36383743363876886,
+          "C_f0[3]": 0.902574956715253
+        },
+        "infinite_uncertainty": [
+          "k_on",
+          "B_max",
+          "alpha",
+          "C_f0[1]",
+          "C_f0[2]",
+          "C_f0[3]"
+        ]
+      }
+    ],
+    "infinite_uncertainty": [
+      "k_on",
+      "B_max",
+      "alpha",
+      "C_f0[1]",
+      "C_f0[2]",
+      "C_f0[3]"
+    ],
+    "selected_correlations": {
+      "B_max<->alpha": 0.9984324808693963,
+      "k_on<->B_max": 0.9999960956555312
+    }
+  },
+  "early_unknown_cf0_two_compartment": {
+    "names": [
+      "k_wash",
+      "k_on",
+      "k_m",
+      "k_off",
+      "B_max",
+      "alpha",
+      "beta",
+      "C_f0[0]",
+      "C_f0[1]",
+      "C_f0[2]",
+      "C_f0[3]"
+    ],
+    "rank": 9,
+    "n_parameters": 11,
+    "condition_number": null,
+    "condition_number_is_infinite": true,
+    "practical_rank_rtol": 1e-08,
+    "singular_values": [
+      2.711297340227068,
+      1.1581964418711583,
+      1.0000005300419648,
+      0.9999999999999996,
+      0.5084542986945205,
+      0.2210040438210158,
+      0.00882700370093806,
+      0.00044451082708522763,
+      1.42342697573662e-07,
+      1.6570365219934792e-12,
+      1.1718985823727619e-15
+    ],
+    "null_directions": [
+      {
+        "relative_singular_value": 6.111600145835367e-13,
+        "loadings": {
+          "k_wash": -4.974416223690207e-10,
+          "k_on": 0.01158784865444884,
+          "k_m": 0.011646293156706448,
+          "k_off": -7.086512068115075e-09,
+          "B_max": -0.023411214870411316,
+          "alpha": 1.0,
+          "beta": -2.230990075778189e-13,
+          "C_f0[0]": -0.0909218709924496,
+          "C_f0[1]": -0.1818364013323881,
+          "C_f0[2]": -0.36364344196411613,
+          "C_f0[3]": -0.9088884400971953
+        },
+        "infinite_uncertainty": [
+          "alpha",
+          "C_f0[1]",
+          "C_f0[2]",
+          "C_f0[3]"
+        ]
+      },
+      {
+        "relative_singular_value": 4.3222798362448024e-16,
+        "loadings": {
+          "k_wash": -2.0199458664489507e-12,
+          "k_on": 1.0,
+          "k_m": -0.9999993104759831,
+          "k_off": -4.031198461867979e-11,
+          "B_max": -6.838425523493466e-07,
+          "alpha": 2.9209954787149626e-05,
+          "beta": 6.286643389445441e-16,
+          "C_f0[0]": -2.656814472332966e-06,
+          "C_f0[1]": -5.3134144444382e-06,
+          "C_f0[2]": -1.062597094259564e-05,
+          "C_f0[3]": -2.6558493946981596e-05
+        },
+        "infinite_uncertainty": [
+          "k_on",
+          "k_m"
+        ]
+      }
+    ],
+    "infinite_uncertainty": [
+      "k_on",
+      "k_m",
+      "alpha",
+      "C_f0[1]",
+      "C_f0[2]",
+      "C_f0[3]"
+    ],
+    "selected_correlations": {
+      "B_max<->alpha": 0.9999969813973665,
+      "k_on<->B_max": 0.9999953700311293,
+      "k_on<->k_m": 0.9999999999999998
+    }
+  },
+  "interpretation": {
+    "scope": "local practical identifiability of the corrected synthetic decoder",
+    "policy": "k_on, k_off, and B_max remain frozen regardless of numerical rank",
+    "practical_rank_rtol": 1e-08,
+    "warning": "this does not validate literature priors on a commercial strip"
+  }
+}
