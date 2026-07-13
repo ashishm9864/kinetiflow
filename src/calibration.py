@@ -1,4 +1,10 @@
-"""Optical calibration for the lateral-flow measurement model."""
+"""Endpoint-response and bound-density optical calibration utilities.
+
+Only a calibration whose x-axis is independently measured bound density can
+parameterize :class:`mechanistic_ode.MeasurementModel`.  A concentration-to-
+intensity series is an endpoint-response curve and is retained only as a
+diagnostic of assay response and saturation.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +21,16 @@ from scipy.optimize import curve_fit
 from scipy.stats import f as f_distribution
 
 
+ENDPOINT_CONCENTRATION = "endpoint_concentration"
+BOUND_DENSITY_NMOL_M2 = "bound_density_nmol_m2"
+CALIBRATION_X_COLUMNS = {
+    ENDPOINT_CONCENTRATION: "known_concentration",
+    BOUND_DENSITY_NMOL_M2: "measured_bound_density_nmol_m2",
+}
+CALIBRATION_X_LABELS = {
+    ENDPOINT_CONCENTRATION: "Known endpoint concentration",
+    BOUND_DENSITY_NMOL_M2: "Measured bound density (nmol/m²)",
+}
 REQUIRED_COLUMNS = ("known_concentration", "measured_intensity")
 
 
@@ -31,21 +47,6 @@ class FitDiagnostics:
     aic: float
     n: int
     k: float | None = None
-
-    def measurement_model_kwargs(self) -> dict[str, float | bool]:
-        """Return kwargs accepted by mechanistic_ode.MeasurementModel."""
-
-        kwargs: dict[str, float | bool] = {
-            "alpha": self.alpha,
-            "beta": self.beta,
-            "sigmoidal": self.model == "sigmoidal",
-        }
-        if self.model == "sigmoidal":
-            if self.k is None:
-                raise ValueError("Sigmoidal fit is missing k")
-            kwargs["k_sig"] = self.k
-        return kwargs
-
 
 @dataclass(frozen=True)
 class NonlinearityTest:
@@ -71,9 +72,19 @@ class CalibrationResult:
     linear: FitDiagnostics
     nonlinearity_test: NonlinearityTest
     sigmoidal: FitDiagnostics | None
+    x_kind: str = ENDPOINT_CONCENTRATION
+
+    def __post_init__(self) -> None:
+        _validate_x_kind(self.x_kind)
+
+    @property
+    def x_column(self) -> str:
+        """Input CSV column used as the calibration x-axis."""
+
+        return CALIBRATION_X_COLUMNS[self.x_kind]
 
     def selected_fit(self) -> FitDiagnostics:
-        """Return the fit selected for downstream MeasurementModel use."""
+        """Return the selected response-curve fit."""
 
         if self.selected_model == "sigmoidal":
             if self.sigmoidal is None:
@@ -84,36 +95,54 @@ class CalibrationResult:
     def measurement_model_kwargs(self) -> dict[str, float | bool]:
         """Return kwargs accepted by mechanistic_ode.MeasurementModel."""
 
-        return self.selected_fit().measurement_model_kwargs()
+        if self.x_kind != BOUND_DENSITY_NMOL_M2:
+            raise ValueError(
+                "MeasurementModel parameters require calibration against independently "
+                "measured bound density (x_kind='bound_density_nmol_m2'); a "
+                "concentration-to-intensity endpoint-response curve is not a direct "
+                "bound-density optics calibration"
+            )
+        return _measurement_model_kwargs(self.selected_fit())
 
 
-def load_calibration_csv(csv_path: str | Path) -> pd.DataFrame:
+def load_calibration_csv(
+    csv_path: str | Path,
+    *,
+    x_kind: str = ENDPOINT_CONCENTRATION,
+) -> pd.DataFrame:
     """Load and validate a calibration CSV.
 
-    The CSV must contain ``known_concentration`` and ``measured_intensity``.
-    Rows with missing or non-finite values are dropped, and the remaining rows
-    are sorted by concentration.
+    Endpoint-response data require ``known_concentration``; direct measurement-
+    model calibration requires ``measured_bound_density_nmol_m2``.  Both modes
+    require ``measured_intensity``.  Invalid rows are dropped and the remaining
+    rows are sorted by the selected x-axis.
     """
 
+    _validate_x_kind(x_kind)
     path = Path(csv_path)
     if not path.exists():
         raise FileNotFoundError(f"Calibration CSV does not exist: {path}")
 
     df = pd.read_csv(path)
-    missing = [col for col in REQUIRED_COLUMNS if col not in df.columns]
+    x_column = CALIBRATION_X_COLUMNS[x_kind]
+    required_columns = (x_column, "measured_intensity")
+    missing = [col for col in required_columns if col not in df.columns]
     if missing:
-        raise ValueError(f"Calibration CSV is missing required columns: {missing}")
+        raise ValueError(
+            f"Calibration CSV for x_kind={x_kind!r} is missing required columns: "
+            f"{missing}"
+        )
 
-    data = df.loc[:, REQUIRED_COLUMNS].copy()
-    for col in REQUIRED_COLUMNS:
+    data = df.loc[:, required_columns].copy()
+    for col in required_columns:
         data[col] = pd.to_numeric(data[col], errors="coerce")
     data = data.replace([np.inf, -np.inf], np.nan).dropna()
-    data = data.sort_values("known_concentration", kind="mergesort").reset_index(drop=True)
+    data = data.sort_values(x_column, kind="mergesort").reset_index(drop=True)
 
     if len(data) < 3:
         raise ValueError("At least 3 valid calibration points are required")
-    if data["known_concentration"].nunique() < 2:
-        raise ValueError("At least 2 distinct known concentrations are required")
+    if data[x_column].nunique() < 2:
+        raise ValueError(f"At least 2 distinct values of {x_column!r} are required")
     return data
 
 
@@ -151,13 +180,15 @@ def test_beer_lambert_linearity(
     p_threshold: float = 0.05,
     min_high_residual_z: float = 1.0,
 ) -> NonlinearityTest:
-    """Test whether high-concentration points violate Beer-Lambert linearity.
+    """Test whether the response curve has high-x saturation-like curvature.
 
     A quadratic lack-of-fit test checks curvature beyond the linear model. The
     result is marked as detected only when the curvature is statistically
     significant and the upper-concentration residuals are systematically shifted.
     ``saturation_like`` is true when curvature bends toward a plateau, allowing
-    either positive or negative optical sign conventions.
+    either positive or negative optical sign conventions.  The historical
+    function name is retained for compatibility; when x is endpoint
+    concentration this is not a direct Beer-Lambert measurement-model test.
     """
 
     x = _as_1d_float_array(concentration, "concentration")
@@ -279,23 +310,26 @@ def fit_sigmoidal_calibration(
 def calibrate_optics(
     csv_path: str | Path,
     *,
+    x_kind: str = ENDPOINT_CONCENTRATION,
     force_sigmoidal: bool = False,
     high_quantile: float = 0.75,
     p_threshold: float = 0.05,
     min_high_residual_z: float = 1.0,
 ) -> tuple[CalibrationResult, pd.DataFrame]:
-    """Fit optical calibration and return the selected result plus residual table."""
+    """Fit an endpoint-response or measured-bound-density calibration curve."""
 
-    data = load_calibration_csv(csv_path)
-    concentration = data["known_concentration"].to_numpy(dtype=float)
+    _validate_x_kind(x_kind)
+    data = load_calibration_csv(csv_path, x_kind=x_kind)
+    x_column = CALIBRATION_X_COLUMNS[x_kind]
+    calibration_x = data[x_column].to_numpy(dtype=float)
     intensity = data["measured_intensity"].to_numpy(dtype=float)
 
     linear, linear_predicted, linear_residuals = fit_linear_calibration(
-        concentration,
+        calibration_x,
         intensity,
     )
     nonlinearity = test_beer_lambert_linearity(
-        concentration,
+        calibration_x,
         intensity,
         linear_predicted,
         high_quantile=high_quantile,
@@ -311,7 +345,7 @@ def calibrate_optics(
     selected_model = "linear"
     if nonlinearity.detected or force_sigmoidal:
         sigmoidal, sig_predicted, sig_residuals = fit_sigmoidal_calibration(
-            concentration,
+            calibration_x,
             intensity,
         )
         residual_table["sigmoidal_prediction"] = sig_predicted
@@ -325,6 +359,7 @@ def calibrate_optics(
         linear=linear,
         nonlinearity_test=nonlinearity,
         sigmoidal=sigmoidal,
+        x_kind=x_kind,
     )
     return result, residual_table
 
@@ -351,15 +386,35 @@ def save_calibration_outputs(
 def calibration_report_dict(result: CalibrationResult) -> dict[str, Any]:
     """Convert a calibration result into a JSON-serializable report."""
 
+    can_parameterize_measurement_model = result.x_kind == BOUND_DENSITY_NMOL_M2
     report: dict[str, Any] = {
+        "x_kind": result.x_kind,
+        "x_column": result.x_column,
         "selected_model": result.selected_model,
-        "measurement_model_kwargs": result.measurement_model_kwargs(),
+        "measurement_model_kwargs": (
+            result.measurement_model_kwargs()
+            if can_parameterize_measurement_model
+            else None
+        ),
         "linear": asdict(result.linear),
         "nonlinearity_test": asdict(result.nonlinearity_test),
         "sigmoidal": asdict(result.sigmoidal) if result.sigmoidal is not None else None,
+        "scope_warning": (
+            None
+            if can_parameterize_measurement_model
+            else (
+                "This concentration-to-intensity fit is an endpoint-response curve "
+                "only. It cannot initialize MeasurementModel because its x-axis is "
+                "not independently measured bound density."
+            )
+        ),
         "usage": (
-            "kwargs = json.load(open(path))['measurement_model_kwargs']; "
-            "meas = MeasurementModel(**kwargs)"
+            (
+                "kwargs = json.load(open(path))['measurement_model_kwargs']; "
+                "meas = MeasurementModel(**kwargs)"
+            )
+            if can_parameterize_measurement_model
+            else None
         ),
     }
     if result.sigmoidal is not None:
@@ -380,7 +435,7 @@ def plot_calibration_diagnostics(
     output_path = Path(output_png)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    x = residual_table["known_concentration"].to_numpy(dtype=float)
+    x = residual_table[result.x_column].to_numpy(dtype=float)
     y = residual_table["measured_intensity"].to_numpy(dtype=float)
     x_grid = np.linspace(float(np.min(x)), float(np.max(x)), 300)
 
@@ -433,11 +488,16 @@ def plot_calibration_diagnostics(
     ax_resid.axvline(threshold, color="0.5", ls="--", lw=1, alpha=0.8)
 
     ax_fit.set_ylabel("Measured intensity (DN)")
-    ax_fit.set_title(f"Optical calibration: selected {result.selected_model}")
+    calibration_title = (
+        "Bound-density optical calibration"
+        if result.x_kind == BOUND_DENSITY_NMOL_M2
+        else "Endpoint-response calibration"
+    )
+    ax_fit.set_title(f"{calibration_title}: selected {result.selected_model}")
     ax_fit.legend()
     ax_fit.grid(alpha=0.25)
 
-    ax_resid.set_xlabel("Known concentration")
+    ax_resid.set_xlabel(CALIBRATION_X_LABELS[result.x_kind])
     ax_resid.set_ylabel("Residual (DN)")
     ax_resid.legend()
     ax_resid.grid(alpha=0.25)
@@ -447,9 +507,15 @@ def plot_calibration_diagnostics(
     plt.close(fig)
 
 
-def write_synthetic_calibration_csv(csv_path: str | Path, *, seed: int = 11) -> Path:
+def write_synthetic_calibration_csv(
+    csv_path: str | Path,
+    *,
+    seed: int = 11,
+    x_kind: str = ENDPOINT_CONCENTRATION,
+) -> Path:
     """Write a synthetic calibration CSV that exercises high-dose saturation."""
 
+    _validate_x_kind(x_kind)
     rng = np.random.default_rng(seed)
     concentration = np.concatenate(
         [
@@ -465,7 +531,7 @@ def write_synthetic_calibration_csv(csv_path: str | Path, *, seed: int = 11) -> 
 
     df = pd.DataFrame(
         {
-            "known_concentration": concentration,
+            CALIBRATION_X_COLUMNS[x_kind]: concentration,
             "measured_intensity": intensity,
         }
     )
@@ -498,6 +564,29 @@ def _diagnostics(
         aic=_aic(ss_res, len(y), parameter_count),
         n=int(len(y)),
     )
+
+
+def _measurement_model_kwargs(fit: FitDiagnostics) -> dict[str, float | bool]:
+    """Translate a selected bound-density fit into MeasurementModel kwargs."""
+
+    kwargs: dict[str, float | bool] = {
+        "alpha": fit.alpha,
+        "beta": fit.beta,
+        "sigmoidal": fit.model == "sigmoidal",
+    }
+    if fit.model == "sigmoidal":
+        if fit.k is None:
+            raise ValueError("Sigmoidal fit is missing k")
+        kwargs["k_sig"] = fit.k
+    return kwargs
+
+
+def _validate_x_kind(x_kind: str) -> None:
+    """Reject ambiguous or unsupported calibration-axis semantics."""
+
+    if x_kind not in CALIBRATION_X_COLUMNS:
+        supported = ", ".join(repr(kind) for kind in CALIBRATION_X_COLUMNS)
+        raise ValueError(f"Unsupported calibration x_kind {x_kind!r}; choose {supported}")
 
 
 def _sigmoidal_model(
@@ -547,12 +636,28 @@ def _validate_xy(x: np.ndarray, y: np.ndarray, *, min_points: int) -> None:
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Fit optical calibration for MeasurementModel.",
+        description=(
+            "Fit an endpoint-response curve, or fit MeasurementModel optics only "
+            "when the x-axis is independently measured bound density."
+        ),
     )
     parser.add_argument(
         "csv",
         nargs="?",
-        help="Calibration CSV with known_concentration, measured_intensity.",
+        help=(
+            "Calibration CSV. The x-axis column depends on --x-kind; "
+            "measured_intensity is always required."
+        ),
+    )
+    parser.add_argument(
+        "--x-kind",
+        choices=tuple(CALIBRATION_X_COLUMNS),
+        default=ENDPOINT_CONCENTRATION,
+        help=(
+            "Meaning of the calibration x-axis. endpoint_concentration (default) "
+            "requires known_concentration and cannot parameterize MeasurementModel; "
+            "bound_density_nmol_m2 requires measured_bound_density_nmol_m2."
+        ),
     )
     parser.add_argument(
         "--synthetic-csv",
@@ -562,7 +667,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-json",
         default="/tmp/kinetiflow_calibration_fit.json",
-        help="JSON output with MeasurementModel kwargs.",
+        help=(
+            "JSON calibration report. MeasurementModel kwargs are non-null only "
+            "for bound-density calibration."
+        ),
     )
     parser.add_argument(
         "--residuals-csv",
@@ -592,13 +700,17 @@ def main() -> None:
 
     args = _build_arg_parser().parse_args()
     if args.csv is None:
-        csv_path = write_synthetic_calibration_csv(args.synthetic_csv)
+        csv_path = write_synthetic_calibration_csv(
+            args.synthetic_csv,
+            x_kind=args.x_kind,
+        )
         print(f"Wrote synthetic calibration CSV: {csv_path}")
     else:
         csv_path = Path(args.csv)
 
     result, residual_table = calibrate_optics(
         csv_path,
+        x_kind=args.x_kind,
         force_sigmoidal=args.force_sigmoidal,
     )
     save_calibration_outputs(
@@ -611,6 +723,7 @@ def main() -> None:
         plot_calibration_diagnostics(result, residual_table, args.plot)
 
     selected = result.selected_fit()
+    print(f"Calibration x-axis: {result.x_kind} ({result.x_column})")
     print(f"Selected model: {result.selected_model}")
     print(f"alpha={selected.alpha:.8g}, beta={selected.beta:.8g}")
     if selected.k is not None:
@@ -622,6 +735,11 @@ def main() -> None:
         f"p={result.nonlinearity_test.p_value:.6g}, "
         f"reason={result.nonlinearity_test.reason}"
     )
+    if result.x_kind == ENDPOINT_CONCENTRATION:
+        print(
+            "Scope: endpoint-response curve only; MeasurementModel kwargs were not "
+            "exposed because bound density was not measured."
+        )
     print(f"Wrote calibration JSON: {args.output_json}")
     print(f"Wrote residuals CSV: {args.residuals_csv}")
     if not args.no_plot:

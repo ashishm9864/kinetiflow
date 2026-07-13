@@ -4,6 +4,15 @@
 PROJECT OUTLINE 
 ================================================================================
 
+> **Scientific-scope correction (2026-07-12).** This file began as a proposal
+> and is retained as design history. The implemented system forecasts a
+> prespecified **900 s optical endpoint**, not thermodynamic equilibrium, from
+> the **0–60 s optical trace plus measured temperature and relative humidity**.
+> Synthetic results validate the software pipeline only. Grouped day/lot
+> deployment does not inherit an unconditional exchangeable split-conformal
+> guarantee. Current runtime evidence and the go/no-go verdict are reported in
+> `SOL_FINAL_REPORT.md`.
+
 
 1. RESEARCH QUESTION
 ────────────────────
@@ -11,12 +20,12 @@ Can a latent-state gray-box Universal Differential Equation — whose internal
 state variables explicitly represent the physical quantities governing lateral
 flow assay development (fluid front position L(t), free labeled analyte
 concentration C_f(t), and test-line bound complex surface density C_b(t)) —
-accurately forecast the 15-minute thermodynamic equilibrium optical intensity
-of a commercial colorimetric LFA from only the initial 60 seconds of transient
-kinetic video data?
+accurately forecast the observed 900 s optical endpoint of a commercial
+colorimetric LFA from the initial 0–60 s transient optical trace plus measured
+ambient temperature and relative humidity?
 
-Furthermore, can a split conformal prediction layer, augmented with Wasserstein
-regularization for robustness under bounded environmental covariate shifts
+Furthermore, can a split-conformal layer, augmented by a deployable
+importance-weighted/WR training extension under environmental covariate shifts
 (temperature ±8°C, relative humidity ±20%), autonomously implement a clinical
 abstention protocol that safely rejects high-uncertainty predictions —
 demonstrating superior reliability to a black-box discrete-time 1D Temporal
@@ -30,13 +39,14 @@ decentralized medicine globally. Despite their ubiquity, three persistent
 limitations remain unsolved:
 
 Limitation 1 — Mandatory Incubation Delay
-  LFAs require 15 to 20 minutes before a reliable equilibrium readout. Reading
-  early causes false negatives. Reading too late causes false positives via the
-  hook effect, where excess analyte saturates all binding sites and prevents
-  sandwich complex formation.
+  LFAs conventionally prescribe a late endpoint read. Reading before the line
+  develops can cause false negatives. Independently, the high-dose hook effect
+  can suppress sandwich formation at excess analyte concentration, producing a
+  weak/absent test line and therefore a **high-dose false negative**. It is not
+  a generic late-reading false-positive mechanism.
 
 Limitation 2 — Black-Box Model Brittleness
-  Data-driven architectures (CNN-LSTMs, TCNs) can forecast equilibrium from
+  Data-driven architectures (CNN-LSTMs, TCNs) can forecast an endpoint from
   early kinetic data but have no internal representation of the continuous fluid
   dynamics and binding kinetics governing assay development. Under environmental
   perturbations — temperature shifts that alter reaction rates, humidity changes
@@ -52,7 +62,8 @@ Limitation 3 — Intensity-Space Physics Conflation (new in v2)
 
 KinetiFlow-CP v2 targets all three limitations by formulating the ODE system
 on physical latent state variables — not image intensity — and wrapping the
-resulting forecast in a formally guaranteed conformal abstention layer.
+resulting forecast in a conformal abstention layer whose assumptions and
+empirical grouped-deployment limitations are reported explicitly.
 
 
 3. LITERATURE REVIEW
@@ -143,17 +154,18 @@ Contribution 1 — First continuous-time latent-state model of LFA kinetics
   backpropagation, operating on physically interpretable latent states and
   enabling true kinetic parameter identifiability.
 
-Contribution 2 — First distribution-free abstention system for POC diagnostics
+Contribution 2 — Conformal abstention evaluation for POC diagnostics
   Goncharov et al. demonstrated MCDO uncertainty rejection without formal
   coverage guarantees. KinetiFlow-CP v2 is the first to apply frequentist
-  conformal prediction with mathematically rigorous finite-sample coverage
-  bounds to a POC diagnostic system, triggering a clinically actionable
-  "ABSTAIN/RETEST" protocol under formally characterized distributional shift.
+  conformal prediction to a POC diagnostic system, triggering an actionable
+  "ABSTAIN/RETEST" protocol. The classical finite-sample statement applies only
+  under exchangeability; repeated grouped day/lot deployments are evaluated
+  empirically and are not presented as an unconditional theorem.
 
 Contribution 3 — First integrated physics-constrained + conformal-safe LFA
 reader
-  No prior paper combines: transport-coupled continuous-time Neural ODE on
-  latent states + distribution-free conformal abstention + paper-based capillary
+  No prior paper identified in the project search combines: transport-coupled
+  continuous-time Neural ODE on latent states + conformal abstention + capillary
   microfluidic LFAs, with the dual objective of early readout acceleration and
   environmental robustness.
 
@@ -175,8 +187,13 @@ reader
 
   Signal processing: OpenCV pipeline extracts test-line ROI. Savitzky-Golay
   filter (window = 15, poly-order = 3) removes high-frequency noise while
-  preserving kinetic inflection points. Frame timestamps logged at millisecond
-  resolution.
+  preserving kinetic inflection points for visualization. Forecast inputs and
+  endpoint truth are computed from normalized **raw** observations, never from
+  centered smoothing. Frame timestamps are logged at millisecond resolution.
+  Each full recording extends through at least 910 s. Hardware endpoint truth
+  is the mean normalized optical readout in the prespecified [895, 905] s
+  window; it is observable and must not be replaced by noise-free simulator
+  truth.
 
 5.2 Latent-State Gray-Box ODE System (The Core Architecture Change)
   The ODE operates on physical latent states, not on image intensity.
@@ -187,44 +204,59 @@ reader
 
     L(t)   = fluid front position along the nitrocellulose membrane [mm]
     C_f(t) = free labeled analyte concentration at the test-line zone [ng/mL]
-    C_b(t) = bound antibody-antigen complex surface density at test line [μg/cm²]
+    C_b(t) = bound hCG amount density at test line [nmol/m²]
 
-  Known physics component (from Lucas-Washburn 1921 and Qian & Bau 2003):
-    dL/dt   = sqrt( γ_r / 8ηL(t) )                              [Washburn transport]
-    dC_f/dt = -(dL/dt / L)·C_f - k_on·C_f·(B_max - C_b) + k_off·C_b  [Langmuir]
-    dC_b/dt =  k_on·C_f·(B_max - C_b) - k_off·C_b              [capture kinetics]
+  Dimensionally coherent known-physics component:
+    dL/dt = k_wash/L,
+    L(t)^2 - L0^2 = 2·k_wash·t,                                [Washburn]
+    J_on  = k_on·C_f·(B_max-C_b),
+    J_off = k_off·C_b,
+    J     = J_on-J_off,                                        [surface flux]
+    dC_b/dt = J,
+    dC_f/dt = -(dV/dt/V)·C_f - (A_capture·MW_hCG/V)·J.          [bulk balance]
 
-    γ_r    = Washburn permeability constant (surface tension γ, pore radius r,
-              viscosity η)
-    k_on, k_off = association and dissociation rate constants, initialized from
-                  Qian & Bau (2003) literature priors
-    B_max  = total capture antibody site surface density at test line
+    k_wash [mm²/s], k_on [(ng/mL)⁻¹s⁻¹], k_off [s⁻¹], and
+    B_max [nmol/m²] are frozen production priors. A_capture and V are explicit
+    low-confidence virtual-assay geometry terms used to close synthetic mass
+    balance; hardware measurements are required before physical claims.
 
   Neural residual (3-layer MLP, 64 hidden units, input dim = 5):
-    f_θ(C_f, C_b, t, T_ambient, RH) → [δC_f, δC_b]
+    f_θ(C_f, C_b, t, T_ambient, RH) → [log multiplier_on,
+                                        log multiplier_off]
 
     Learns: membrane tortuosity deviations, non-ideal steric blocking,
-    temperature-dependent viscosity corrections beyond Washburn approximation,
-    humidity-driven surface tension shifts.
+    non-ideal chemistry and environmental modulation of capture/release. The
+    same corrected net flux is applied stoichiometrically to C_f and C_b.
 
   Full Universal Differential Equation:
-    dz/dt = KnownPhysics(z, t) + [0, f_θ1(z, t, T, RH), f_θ2(z, t, T, RH)]
+    dL remains exactly k_wash/L; the residual can modify only J_on and J_off.
+    It cannot independently create/destroy analyte or alter the optical model.
+
+  Initial-state recognition:
+    C_f(0) is unknown at prediction time. A causal encoder infers the initial
+    latent state from ForecastInputs(t, I_early, T_ambient, RH). Concentration,
+    day, lot, target, synthetic C_f0, and observations after 60 s are never
+    prediction inputs.
 
   Measurement equation (separates physics from camera observation — new in v2):
     I_obs(t) = α · C_b(t) + β + ε(t)
 
-    α, β are learned optical calibration parameters. ε ~ N(0, σ²) is
+    α, β are learned optical parameters in the synthetic model. ε is
     observation noise. The neural residual NEVER touches I_obs. It corrects
     the kinetic equations only. This is what makes the physics real, not
-    cosmetic. Beer-Lambert linearity is empirically verified via a calibration
-    curve in Phase 1. If nonlinearity is detected at high concentrations, the
-    measurement model is upgraded to a sigmoidal form: I = α·tanh(β·C_b + γ).
+    cosmetic. A concentration-to-intensity standard curve is an
+    **endpoint-response curve**, not a direct calibration of C_b→I. It may test
+    endpoint nonlinearity but cannot initialize MeasurementModel. Linear or
+    sigmoidal MeasurementModel parameters may be exposed only when the x-axis
+    is independently measured bound density [nmol/m²].
 
   Loss function (incorporating Gemini Rec. 2 — physical bounds enforcement):
     L_total = L_obs + λ · L_physics
 
-    L_obs    = (1/T) Σ_t [I_obs(t) - (α·C_b(t) + β)]²         [observation fit]
-    L_physics = ReLU(-C_f) + ReLU(-C_b) + ReLU(C_b - B_max)   [physical bounds]
+    L_obs = mean[(I_pred-I_obs)/I_scale]²                      [dimensionless fit]
+    L_physics = mean[ReLU(-C_f)/C_f,scale
+                   + ReLU(-C_b)/B_max
+                   + ReLU(C_b-B_max)/B_max]                  [dimensionless bounds]
 
     The physics penalty prevents the model from predicting negative
     concentrations or bound complex exceeding total available sites.
@@ -234,34 +266,40 @@ reader
   Julia/SciML is excluded — the learning curve is incompatible with the
   September 2026 deadline for a student with Python proficiency.
 
-  ODE solver hierarchy:
-    Primary:  torchdiffeq implicit_adams (adaptive step-size, handles moderate
-              stiffness)
-    Fallback: scipy.integrate.solve_ivp(method='Radau') for strips with
-              unusually stiff kinetics identified in Phase 1 pilot
-    Backprop: continuous adjoint sensitivity method (memory-efficient for long
-              integration windows)
-    Tolerances: atol=1e-4, rtol=1e-3 (tightened to atol=1e-6 during pilot)
+  Implemented ODE solver:
+    Primary: torchdiffeq adaptive dopri5.
+    Backprop: continuous adjoint sensitivity during training; direct solve is
+              used for no-gradient evaluation.
+    Tolerances: rtol=1e-5, atol=1e-7, with the same adjoint tolerances.
+    Solver failures are retained as explicit evaluation rows; no undocumented
+    Radau fallback is part of the implemented prediction path.
 
 
 6. CONFORMAL PREDICTION IMPLEMENTATION
 ────────────────────────────────────────
 
 6.1 Stage 1 — Split Conformal Prediction (Primary Method)
-  Using the calibration set (20% of data, grouped by experimental day):
+  Using a conformal-calibration role disjoint from training, validation,
+  WR-reference, and final test groups:
     Non-conformity score: α_i = |I_true,i − Î_pred,i|
     Prediction interval at 1-δ confidence:
       C_hat(x_test) = [Î_pred ± q_hat(δ)]
       q_hat(δ) = Quantile_{(1-δ)(1 + 1/n_cal)}(α_1, ..., α_n_cal)
 
-  SCP provides the primary finite-sample coverage guarantee under the
-  exchangeability assumption. It is the main reported method.
+  SCP has the standard finite-sample marginal guarantee only if calibration
+  and test examples are exchangeable and point-model fitting is independent of
+  calibration outcomes. Held-out day/lot blocks with hierarchical effects do
+  not automatically satisfy exchangeability. Therefore the 30 randomized
+  grouped assignments are empirical sensitivity evidence, not an unconditional
+  coverage theorem.
 
-6.2 Stage 2 — WR-CP Extension (OOD Robustness Benchmark)
-  On the perturbed OOD test set, WR-CP minimizes Wasserstein distance between
-  calibration and test non-conformity score distributions via importance
-  weighting. Benchmarked against SCP to quantify coverage improvement under
-  physical shift.
+6.2 Stage 2 — IW-CP and WR-trained Extension (OOD Robustness Benchmark)
+  Density ratios are fit from deployable early-trace/T/RH features using the
+  calibration covariates and an independent unlabeled target-reference pool.
+  Final test outcomes and concentration labels are never inputs. The weighted
+  interval primitive is labeled IW-CP; WR-CP rows additionally use a disjoint
+  multi-source reference role during point-model training. Effective sample
+  size and infinite intervals are reported rather than filtered.
 
   Note: If n_cal ≈ 80 samples produce unstable importance weight estimates,
   SCP is retained as the primary method and WR-CP is reported as exploratory.
@@ -276,9 +314,9 @@ reader
   All thresholds are locked on calibration data only. No test set leakage
   is possible by construction.
 
-  Important: The coverage guarantee is maintained under bounded Wasserstein
-  shift — not under arbitrary OOD perturbation. This must be stated precisely
-  when presenting to judges (correction from v1 overclaim).
+  Important: no unconditional grouped-deployment guarantee is claimed for SCP,
+  IW-CP, or WR-CP. Their clean/OOD coverage is measured with exact descriptive
+  intervals, and the assumptions and low-ESS cases are reported.
 
 
 7. DATA COLLECTION PLAN
@@ -301,10 +339,13 @@ Dataset target: 400–500 total recordings
              Never used during training or calibration.
   Minimum 5 separate experimental days, multiple strip lot numbers.
 
-  Data splits: 60% Train / 20% Calibration / 20% Test (clean) +
-               separate OOD perturbed test set
-  Splits grouped strictly by experimental day AND strip lot number to
-  prevent temporal and batch leakage.
+  Data roles: mutually disjoint Train / Validation / WR Reference /
+              Conformal Calibration / Test groups, plus independent unlabeled
+              clean and OOD target-reference pools.
+  Roles are grouped strictly by experimental day AND strip lot number to
+  prevent temporal and batch leakage. Targets are used only for training-role
+  fitting, validation-role selection, conformal calibration, and final
+  evaluation as appropriate; they never enter an interval call.
 
 SRC Compliance:
   Form 1 (Student Checklist) — to be completed before any experimental work
@@ -340,7 +381,7 @@ KinetiFlow-CP — Full Gray-Box Neural ODE + Conformal Abstention
 Pre-specified before any model training begins. All reported on held-out test
 sets after model selection on the validation split only.
 
-  RMSE / MAE              — Forecast accuracy on 15-minute equilibrium intensity
+  RMSE / MAE              — Forecast accuracy on the prespecified 900 s endpoint
                             (all three models)
   Coverage                — Fraction of test samples where true value falls in
                             conformal interval (target ≥ 90%) [KinetiFlow-CP]
@@ -485,5 +526,3 @@ The gap between those two numbers is filled entirely by execution — running th
 experiment, getting results, and being able to defend every technical decision
 in front of a PhD-level judge. The concept is solid. The execution is what
 determines whether this wins or not.
-
-

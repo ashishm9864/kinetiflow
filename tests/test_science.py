@@ -11,6 +11,7 @@ import warnings
 from unittest import mock
 
 import numpy as np
+import pandas as pd
 import torch
 
 
@@ -18,8 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import conformal as C
+import calibration as CAL
 import dataset as D
+import identifiability as ID
 from interfaces import ForecastInputs, inputs_from_bundle
+import loss_functions as LF
 from mechanistic_ode import MechanisticODE, MeasurementModel, integrate
 import priors as P
 import synthetic
@@ -190,8 +194,37 @@ class InformationAndConformalTests(unittest.TestCase):
             GB.TrainConfig(epochs=8, patience=8, dynamics="physics_only"),
         )
         proof = GB.information_invariance(result["model"], self.roles["test"])
+        self.assertEqual(proof["metadata_delta"], 0.0)
         self.assertEqual(proof["late_window_delta"], 0.0)
         self.assertGreater(proof["early_window_delta"], 1e-6)
+
+    def test_both_point_models_are_exactly_invariant_to_answer_metadata(self):
+        bundle = self.roles["test"]
+        mutated = copy.copy(bundle)
+        mutated.I_obs = bundle.I_obs.clone()
+        mutated.I_obs[:, bundle.t > 60.0] += 1_000_000.0
+        for field, offset in (
+            ("C_f0", 10_000.0),
+            ("concentration_level", 20_000.0),
+            ("day", 30_000),
+            ("lot", 40_000),
+            ("group_id", 50_000),
+            ("true_I_900", 60_000.0),
+        ):
+            setattr(mutated, field, getattr(bundle, field).clone() + offset)
+        original_inputs = inputs_from_bundle(bundle)
+        mutated_inputs = inputs_from_bundle(mutated)
+        self.assertTrue(torch.equal(original_inputs.t, mutated_inputs.t))
+        self.assertTrue(torch.equal(original_inputs.I_early, mutated_inputs.I_early))
+        self.assertTrue(torch.equal(original_inputs.T_ambient, mutated_inputs.T_ambient))
+        self.assertTrue(torch.equal(original_inputs.RH, mutated_inputs.RH))
+
+        gray = GB.LatentODEForecaster(GB.TrainConfig(dynamics="physics_only"))
+        tcn = TCN.TCNForecaster()
+        for model in (gray, tcn):
+            before = model.predict(original_inputs)
+            after = model.predict(mutated_inputs)
+            self.assertTrue(np.array_equal(before, after))
 
     def test_tcn_capacity_is_matched(self):
         gray = GB.LatentODEForecaster(GB.TrainConfig())
@@ -266,6 +299,94 @@ class InformationAndConformalTests(unittest.TestCase):
             )
             self.assertEqual(len(trace), 2)
             self.assertGreater(trace.I_raw.iloc[0], trace.I_raw.iloc[1])
+
+
+class ScientificConsistencyTests(unittest.TestCase):
+    def test_endpoint_response_cannot_parameterize_measurement_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = CAL.write_synthetic_calibration_csv(Path(directory) / "endpoint.csv")
+            result, _ = CAL.calibrate_optics(path, force_sigmoidal=True)
+        with self.assertRaises(ValueError):
+            result.measurement_model_kwargs()
+        report = CAL.calibration_report_dict(result)
+        self.assertIsNone(report["measurement_model_kwargs"])
+        self.assertIn("endpoint-response", report["scope_warning"])
+        self.assertFalse(hasattr(result.selected_fit(), "measurement_model_kwargs"))
+
+    def test_bound_density_calibration_exposes_measurement_model_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = CAL.write_synthetic_calibration_csv(
+                Path(directory) / "bound.csv",
+                x_kind=CAL.BOUND_DENSITY_NMOL_M2,
+            )
+            result, _ = CAL.calibrate_optics(
+                path,
+                x_kind=CAL.BOUND_DENSITY_NMOL_M2,
+                force_sigmoidal=True,
+            )
+        kwargs = result.measurement_model_kwargs()
+        self.assertIn("alpha", kwargs)
+        self.assertIn("beta", kwargs)
+        self.assertEqual(CAL.calibration_report_dict(result)["measurement_model_kwargs"], kwargs)
+        with self.assertRaises(ValueError):
+            CAL.calibrate_optics(path, x_kind="ambiguous")
+
+    def test_hardware_endpoint_and_prefix_are_observed_and_causal(self):
+        import data_pipeline as pipeline
+
+        time_s = np.arange(0.0, 911.0, 1.0)
+        raw = 20.0 + 0.1 * time_s
+        trace = pd.DataFrame({
+            "t_seconds": time_s,
+            "I_raw": raw,
+            "I_smoothed": raw + 99_999.0,
+        })
+        endpoint = pipeline.observed_hardware_endpoint(trace)
+        self.assertEqual(endpoint, float(raw[(time_s >= 895.0) & (time_s <= 905.0)].mean()))
+        before = pipeline.build_hardware_forecast_inputs(
+            trace, temperature_c=25.0, humidity_rh=50.0
+        )
+        mutated = trace.copy()
+        mutated.loc[mutated.t_seconds > 60.0, "I_raw"] += 1_000_000.0
+        mutated["I_smoothed"] *= -1_000_000.0
+        after = pipeline.build_hardware_forecast_inputs(
+            mutated, temperature_c=25.0, humidity_rh=50.0
+        )
+        self.assertTrue(torch.equal(before.t, after.t))
+        self.assertTrue(torch.equal(before.I_early, after.I_early))
+        self.assertEqual(before.t[-1].item(), 60.0)
+
+        with self.assertRaises(ValueError):
+            pipeline.observed_hardware_endpoint(trace[trace.t_seconds <= 900.0])
+        nonfinite = trace.copy()
+        nonfinite.loc[nonfinite.t_seconds == 900.0, "I_raw"] = np.nan
+        with self.assertRaises(ValueError):
+            pipeline.observed_hardware_endpoint(nonfinite)
+
+    def test_identifiability_reports_all_practical_null_directions_as_infinite(self):
+        result = ID.run_analysis()
+        single = result["early_unknown_cf0"]
+        transport = result["early_unknown_cf0_two_compartment"]
+        self.assertEqual(single["rank"], 9)
+        self.assertEqual(single["n_parameters"], 10)
+        self.assertTrue(single["condition_number_is_infinite"])
+        self.assertEqual(len(single["null_directions"]), 1)
+        self.assertTrue({"k_on", "B_max", "alpha"}.issubset(single["infinite_uncertainty"]))
+        self.assertEqual(transport["rank"], 9)
+        self.assertEqual(transport["n_parameters"], 11)
+        self.assertEqual(len(transport["null_directions"]), 2)
+        self.assertTrue({"k_on", "k_m"}.issubset(transport["infinite_uncertainty"]))
+
+    def test_loss_terms_are_dimensionless_and_scales_fail_closed(self):
+        pred = torch.tensor([12.0, 14.0])
+        obs = torch.tensor([10.0, 10.0])
+        self.assertAlmostEqual(float(LF.observation_loss(pred, obs, I_scale=2.0)), 2.5)
+        state = torch.tensor([[5.0, -2.0, 12.0]])
+        self.assertAlmostEqual(float(LF.physics_bounds_loss(state, 10.0, 2.0)), 1.2)
+        with self.assertRaises(ValueError):
+            LF.observation_loss(pred, obs, I_scale=0.0)
+        with self.assertRaises(ValueError):
+            LF.physics_bounds_loss(state, 10.0, C_f_scale=0.0)
 
 
 if __name__ == "__main__":

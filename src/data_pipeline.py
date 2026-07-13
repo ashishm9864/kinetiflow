@@ -12,11 +12,20 @@ import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import torch
 from scipy.signal import savgol_filter
+
+from interfaces import ForecastInputs
 
 ROI = tuple[int, int, int, int]
 IMAGE_EXTENSIONS = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
 RAW_ARRAY_EXTENSIONS = {".npy"}
+
+FORECAST_WINDOW_S = 60.0
+HARDWARE_ENDPOINT_START_S = 895.0
+HARDWARE_ENDPOINT_END_S = 905.0
+MIN_HARDWARE_ENDPOINT_FRAMES = 3
+MAX_HARDWARE_ENDPOINT_EDGE_GAP_S = 2.0
 
 
 @dataclass(frozen=True)
@@ -142,12 +151,18 @@ def extract_intensity_timeseries(
     smooth_window: int = 15,
     smooth_polyorder: int = 3,
 ) -> pd.DataFrame:
-    """Extract illumination-normalized raw and Savitzky-Golay-smoothed intensity.
+    """Extract illumination-normalized raw intensity and a display-only smooth.
 
     ``test_roi`` and ``grey_roi`` use OpenCV coordinates ``(x, y, width, height)``.
     If ``grey_roi`` is omitted, the first frame is searched for a Munsell N5-like
     patch. Any frame whose grey-patch mean differs by more than
     ``max_grey_drift_dn`` from the first frame is rejected.
+
+    ``I_raw`` is the grey-reference-normalized measurement used for forecasting
+    and hardware endpoint evaluation. ``I_smoothed`` is produced by a centered
+    Savitzky-Golay filter and is strictly visualization-only: centered filtering
+    reads future observations and therefore must not enter a causal forecast or
+    a prespecified endpoint readout.
     """
 
     if not samples:
@@ -193,6 +208,107 @@ def extract_intensity_timeseries(
     )
 
 
+def build_hardware_forecast_inputs(
+    trace: pd.DataFrame,
+    *,
+    temperature_c: float,
+    humidity_rh: float,
+    window_s: float = FORECAST_WINDOW_S,
+) -> ForecastInputs:
+    """Build one deployment-safe forecast batch from a hardware trace.
+
+    Only the illumination-normalized ``I_raw`` observations from ``0 <= t <=
+    window_s`` and the measured ambient temperature/humidity are exposed.  In
+    particular, this adapter never reads ``I_smoothed``, concentration, strip
+    identity, or any endpoint/target column.
+    """
+
+    if not np.isfinite(window_s) or window_s <= 0.0:
+        raise ValueError("window_s must be finite and positive")
+    if not np.isfinite(temperature_c):
+        raise ValueError("temperature_c must be finite")
+    if not np.isfinite(humidity_rh) or not 0.0 <= humidity_rh <= 100.0:
+        raise ValueError("humidity_rh must be finite and in [0, 100]")
+
+    t, raw = _validated_raw_trace(trace)
+    mask = (t >= 0.0) & (t <= float(window_s) + 1e-9)
+    if int(np.count_nonzero(mask)) < 2:
+        raise ValueError(
+            f"hardware forecast window [0, {window_s:g}] s contains fewer "
+            "than two raw observations"
+        )
+
+    t_early = t[mask]
+    raw_early = raw[mask]
+    if not np.isfinite(raw_early).all():
+        raise ValueError("hardware forecast window contains non-finite I_raw values")
+
+    return ForecastInputs(
+        t=torch.as_tensor(t_early, dtype=torch.float32),
+        I_early=torch.as_tensor(raw_early[None, :], dtype=torch.float32),
+        T_ambient=torch.tensor([float(temperature_c)], dtype=torch.float32),
+        RH=torch.tensor([float(humidity_rh)], dtype=torch.float32),
+    )
+
+
+def observed_hardware_endpoint(
+    trace: pd.DataFrame,
+    *,
+    window_start_s: float = HARDWARE_ENDPOINT_START_S,
+    window_end_s: float = HARDWARE_ENDPOINT_END_S,
+    min_frames: int = MIN_HARDWARE_ENDPOINT_FRAMES,
+    max_edge_gap_s: float = MAX_HARDWARE_ENDPOINT_EDGE_GAP_S,
+) -> float:
+    """Return the prespecified late-window *observed* optical endpoint.
+
+    Hardware truth is the arithmetic mean of finite, illumination-normalized
+    ``I_raw`` measurements in ``[window_start_s, window_end_s]``.  This function
+    fails closed if the recording does not cover the complete window, has too
+    few in-window frames, lacks observations near either window edge, or
+    contains a non-finite in-window value.  It deliberately never reads the
+    centered ``I_smoothed`` visualization column or simulator state.
+    """
+
+    if (
+        not np.isfinite(window_start_s)
+        or not np.isfinite(window_end_s)
+        or window_start_s < 0.0
+        or window_end_s <= window_start_s
+    ):
+        raise ValueError("endpoint window must satisfy 0 <= start < end")
+    if isinstance(min_frames, bool) or int(min_frames) != min_frames or min_frames < 1:
+        raise ValueError("min_frames must be a positive integer")
+    if not np.isfinite(max_edge_gap_s) or max_edge_gap_s < 0.0:
+        raise ValueError("max_edge_gap_s must be finite and non-negative")
+
+    t, raw = _validated_raw_trace(trace)
+    if t[0] > window_start_s or t[-1] < window_end_s:
+        raise ValueError(
+            "hardware recording does not cover the complete endpoint window "
+            f"[{window_start_s:g}, {window_end_s:g}] s"
+        )
+
+    mask = (t >= window_start_s) & (t <= window_end_s)
+    t_window = t[mask]
+    raw_window = raw[mask]
+    if t_window.size < int(min_frames):
+        raise ValueError(
+            f"endpoint window contains {t_window.size} frames; "
+            f"at least {int(min_frames)} are required"
+        )
+    if not np.isfinite(raw_window).all():
+        raise ValueError("endpoint window contains non-finite I_raw values")
+    if (
+        t_window[0] - window_start_s > max_edge_gap_s
+        or window_end_s - t_window[-1] > max_edge_gap_s
+    ):
+        raise ValueError(
+            "endpoint observations do not reach both window edges within "
+            f"{max_edge_gap_s:g} s"
+        )
+    return float(np.mean(raw_window))
+
+
 def process_lateral_flow_source(
     source: str | Path,
     test_roi: ROI,
@@ -234,11 +350,13 @@ def smooth_intensity(
     window_length: int = 15,
     polyorder: int = 3,
 ) -> np.ndarray:
-    """Smooth an intensity trace with a Savitzky-Golay filter.
+    """Create a visualization-only centered Savitzky-Golay smooth.
 
     The default ``window_length=15`` and ``polyorder=3`` preserve local curvature
     and inflection points better than a moving average. For short traces, the
-    window is reduced to the largest valid odd length.
+    window is reduced to the largest valid odd length.  Because this centered
+    filter reads future samples, its output must never be used as a causal model
+    input or as the hardware endpoint target.
     """
 
     values = np.asarray(intensities, dtype=float)
@@ -278,17 +396,48 @@ def save_timeseries_csv(df: pd.DataFrame, output_csv: str | Path) -> None:
 
 
 def plot_timeseries(df: pd.DataFrame) -> None:
-    """Plot raw and smoothed intensity traces."""
+    """Plot raw intensity and the visualization-only centered smooth."""
 
     _, ax = plt.subplots(figsize=(8, 4.5))
     ax.plot(df["t_seconds"], df["I_raw"], "o", ms=3, alpha=0.55, label="raw")
-    ax.plot(df["t_seconds"], df["I_smoothed"], "-", lw=2, label="smoothed")
+    ax.plot(
+        df["t_seconds"],
+        df["I_smoothed"],
+        "-",
+        lw=2,
+        label="centered smooth (visualization only)",
+    )
     ax.set_xlabel("Time (s)")
     ax.set_ylabel("Intensity (DN)")
     ax.legend()
     ax.grid(True, alpha=0.25)
     plt.tight_layout()
     plt.show()
+
+
+def _validated_raw_trace(trace: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Validate and return ordered ``t_seconds``/``I_raw`` arrays."""
+
+    if not isinstance(trace, pd.DataFrame):
+        raise TypeError("trace must be a pandas DataFrame")
+    missing = {"t_seconds", "I_raw"}.difference(trace.columns)
+    if missing:
+        raise ValueError(f"hardware trace is missing required columns: {sorted(missing)}")
+    if trace.empty:
+        raise ValueError("hardware trace is empty")
+
+    try:
+        t = trace["t_seconds"].to_numpy(dtype=float, copy=True)
+        raw = trace["I_raw"].to_numpy(dtype=float, copy=True)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("t_seconds and I_raw must be numeric") from exc
+    if t.ndim != 1 or raw.ndim != 1 or t.shape != raw.shape:
+        raise ValueError("t_seconds and I_raw must be aligned one-dimensional columns")
+    if not np.isfinite(t).all():
+        raise ValueError("hardware trace contains non-finite timestamps")
+    if np.any(np.diff(t) <= 0.0):
+        raise ValueError("hardware timestamps must be strictly increasing")
+    return t, raw
 
 
 def _load_frame_folder(path: Path, folder_fps: float) -> list[FrameSample]:

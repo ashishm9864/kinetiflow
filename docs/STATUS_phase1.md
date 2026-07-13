@@ -1,5 +1,11 @@
 # KinetiFlow-CP v2 — Phase 1 Status Audit
 
+> **ARCHIVED PRE-REPAIR AUDIT.** This file describes the repository as it stood
+> on 2026-07-11 before the scientific repair commits beginning at `850a6c5`.
+> Statements below that files or tests are missing, and all reported model
+> numbers, are historical and must not be used as current evidence. See
+> `docs/SOL_FINAL_REPORT.md` for the current verified state.
+
 **Date:** 2026-07-11 · **Mode:** read-only audit (nothing fixed) · **Env:** `.venv` Python
 3.14.4, torch 2.13.0, torchdiffeq 0.2.5, numpy 2.5.1 (note: `src/CLAUDE.md` and the
 outline say Python 3.11 — environment has drifted to 3.14).

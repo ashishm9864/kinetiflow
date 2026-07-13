@@ -409,7 +409,22 @@ def information_invariance(model: LatentODEForecaster, bundle: D.TraceBundle) ->
     """Runtime proof that metadata/post-window values cannot affect predictions."""
     inputs = inputs_from_bundle(bundle, model.cfg.window_s)
     baseline = model.predict(inputs)
-    # The model never receives a bundle, so metadata mutation is structurally absent.
+    # The model never receives a bundle, so evaluation-only metadata is
+    # structurally absent from the deployable input extractor.
+    metadata_mutated = copy.copy(bundle)
+    for field, offset in (
+        ("C_f0", 10_000.0),
+        ("concentration_level", 20_000.0),
+        ("day", 30_000),
+        ("lot", 40_000),
+        ("group_id", 50_000),
+        ("true_I_900", 60_000.0),
+    ):
+        value = getattr(bundle, field)
+        setattr(metadata_mutated, field, value.clone() + offset)
+    after_metadata = model.predict(
+        inputs_from_bundle(metadata_mutated, model.cfg.window_s)
+    )
     late_mutated = copy.copy(bundle)
     late_mutated.I_obs = bundle.I_obs.clone()
     late_mutated.I_obs[:, bundle.t > model.cfg.window_s] += 10_000.0
@@ -417,6 +432,7 @@ def information_invariance(model: LatentODEForecaster, bundle: D.TraceBundle) ->
     early = ForecastInputs(inputs.t, torch.flip(inputs.I_early, dims=[1]), inputs.T_ambient, inputs.RH)
     after_early = model.predict(early)
     return {
+        "metadata_delta": float(np.max(np.abs(baseline - after_metadata))),
         "late_window_delta": float(np.max(np.abs(baseline - after_late))),
         "early_window_delta": float(np.max(np.abs(baseline - after_early))),
     }
