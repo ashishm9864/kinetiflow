@@ -84,12 +84,11 @@ class TruthODE(nn.Module):
         cb = occupancy * self.B_max
 
         scale = self.cfg.mismatch_scale
-        if self.cfg.mismatch_mechanism == "none":
-            scale = 0.0
+        binding_scale = scale if self.cfg.mismatch_mechanism == "combined" else 0.0
         # Prespecified in-family mismatch.  It is intentionally smooth and
         # learnable; results can validate only pipeline recovery, not biology.
-        log_on = scale * (0.60 * occupancy + 0.15 * (self.T - 30.0) / 10.0)
-        log_off = scale * (-0.30 * occupancy)
+        log_on = binding_scale * (0.60 * occupancy + 0.15 * (self.T - 30.0) / 10.0)
+        log_off = binding_scale * (-0.30 * occupancy)
         j_on = self.k_on * self.lot_on * cf * (self.B_max - cb) * torch.exp(log_on)
         j_off = self.k_off * cb * torch.exp(log_off)
         flux = j_on - j_off
