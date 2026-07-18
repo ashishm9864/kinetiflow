@@ -54,6 +54,18 @@ COMPARING THE METHODS (read this before believing any width)
     spends the same calibration budget as CV+ on the same features and the same
     learner, so CV+ vs SCP(recal) is the honest test of the conformal rule.
 
+ABSTENTION REASONS (three, and they are not interchangeable)
+    * interval straddles the clinical threshold  -> uninformative, retest
+    * interval wider than clinical tolerance     -> uninformative, retest
+    * possible HIGH-DOSE HOOK                    -> UNSAFE, dilute and retest
+    The first two fire when the forecast is uncertain. The third is the opposite
+    failure: in antigen excess the sandwich never forms, so the model returns a
+    CONFIDENT, NARROW interval around a wrongly-low equilibrium -- a false
+    negative that no interval width can catch, and that conformal coverage does
+    not protect against because such a trace is not exchangeable with the
+    calibration set. It is detected from the test/control line KINETICS by
+    hook_detector.py and surfaced as its own reason. See `abstention_reasons`.
+
 LEAKAGE
     Conformal calibration uses the CALIBRATION split only (leakage-safe by day and
     lot, from dataset.py). Test / OOD data never enter calibration, and the
@@ -333,11 +345,64 @@ def abstain_masks(lo, hi, theta_clinical: float, w_max: float
     return straddle, too_wide
 
 
-def abstain(lo, hi, theta_clinical: float, w_max: float) -> np.ndarray:
-    """ABSTAIN/RETEST if the interval (a) straddles the clinical threshold OR
-    (b) is wider than the clinical tolerance w_max."""
+def abstain(lo, hi, theta_clinical: float, w_max: float, hook_mask=None
+            ) -> np.ndarray:
+    """ABSTAIN/RETEST if the interval (a) straddles the clinical threshold, (b)
+    is wider than the clinical tolerance w_max, or (c) `hook_mask` flags possible
+    antigen excess (see `abstention_reasons` for why that is a separate test)."""
     straddle, too_wide = abstain_masks(lo, hi, theta_clinical, w_max)
-    return straddle | too_wide
+    out = straddle | too_wide
+    if hook_mask is not None:
+        out = out | np.asarray(hook_mask, dtype=bool)
+    return out
+
+
+# --- Distinct reason: high-dose hook (false-negative risk) ------------------- #
+#  WHY THIS IS A SEPARATE REASON, NOT JUST MORE WIDTH
+#      The width/straddle rules above abstain when the forecast is UNCERTAIN.
+#      The hook effect is the opposite failure: in antigen excess the sandwich
+#      never forms, so the strip shows a faint or blank test line and the model
+#      forecasts a low equilibrium intensity CONFIDENTLY and PRECISELY. The
+#      interval is narrow and sits well below theta -- it is a clean, tight,
+#      wrong NEGATIVE. Nothing in a conformal interval can catch that: conformal
+#      calibration assumes the calibration and test points are exchangeable, and
+#      a hook trace is drawn from a dose regime the calibration set never
+#      contained (the reliable range tops out ~320x below the ~40 IU/mL onset).
+#      So the hook needs its OWN evidence channel, read off the test/control line
+#      KINETICS (hook_detector.py), and its own reason string -- an operator told
+#      "interval too wide" would retest; one told "possible high-dose hook" knows
+#      to DILUTE and retest, which is the action that actually recovers the
+#      result. Ranked FIRST below because it is the only failure that is
+#      dangerous while looking confident.
+HOOK_REASON = "ABSTAIN / RETEST — possible high-dose hook (false-negative risk)"
+STRADDLE_REASON = "ABSTAIN / RETEST — interval straddles the clinical threshold"
+WIDE_REASON = "ABSTAIN / RETEST — interval wider than clinical tolerance"
+KEEP_REASON = "report"
+
+
+def abstention_reasons(lo, hi, theta_clinical: float, w_max: float,
+                       hook_mask=None) -> np.ndarray:
+    """Per-trace abstention reason as a human-readable string.
+
+    Precedence: hook > straddle > too-wide > report. Hook outranks the others
+    because it is the only one that is unsafe rather than merely uninformative,
+    and because it calls for a DIFFERENT action (dilute and retest, not just
+    retest).
+
+    `hook_mask` is a boolean array from hook_detector.detect_batch(...)
+    ["is_hook"], computed from the test- and control-line kinetics. It is None
+    when no control-line video is available, in which case the hook channel is
+    simply absent -- and its absence is NOT evidence that a sample is hook-free.
+    """
+    straddle, too_wide = abstain_masks(lo, hi, theta_clinical, w_max)
+    n = straddle.size
+    hook = (np.zeros(n, dtype=bool) if hook_mask is None
+            else np.asarray(hook_mask, dtype=bool))
+    out = np.full(n, KEEP_REASON, dtype=object)
+    out[too_wide] = WIDE_REASON
+    out[straddle] = STRADDLE_REASON
+    out[hook] = HOOK_REASON
+    return out
 
 
 # =========================================================================== #
@@ -1167,6 +1232,94 @@ if __name__ == "__main__":
         full_acc, sel_acc, ab_rate = selective_accuracy(d["pred"], d["true"], theta, keep)
         print(f"    {tag:7s} {ab_rate:7.1%} {straddle.mean():7.1%} "
               f"{too_wide.mean():5.1%} {full_acc:9.3f} {sel_acc:9.3f}")
+
+    # ---- (4b) the THIRD reason: high-dose hook (false-negative risk) ---------
+    #  Distinct from width/threshold abstention: a hook trace produces a NARROW
+    #  interval around a wrongly-LOW equilibrium. The width rules cannot see it,
+    #  so the evidence comes from the line KINETICS instead.
+    print("\n" + "-" * 72)
+    print("[4b] HOOK ABSTENTION — a DISTINCT reason (kinetic evidence, not width)")
+    print("-" * 72)
+    import hook_detector as HK
+    import synthetic as _syn
+
+    hk_cfg = HK.HookDetectorConfig()
+    panel = _syn.generate_hook_panel(hcfg=_syn.HookConfig(reps_per_level=6))
+    t_h = _asnp(panel["t"])
+    hook_true = _asnp(panel["is_hook"]).astype(bool)
+    IU = _asnp(panel["IU_per_mL"])
+    det = HK.detect_batch(t_h, panel["I_test"], panel["I_ctrl"], hk_cfg)
+
+    # This panel is a different measurement scale from traces.pt, so it gets its
+    # OWN conformal calibration -- reusing q/theta/w_max from above would compare
+    # DN on two different scales and make every trace look "too wide".
+    #
+    # The forecaster here is an ORACLE: it is handed the observed equilibrium
+    # itself, so its only error is reader noise and its intervals are as tight as
+    # conformal calibration can legitimately make them. That is deliberate. It
+    # means the demonstration below is not about a weak forecaster -- it shows
+    # that even a PERFECT forecaster with valid coverage still reports a hook
+    # sample as negative, because the failure is in the STRIP, not the model.
+    #
+    # Calibration uses reliable-range doses only, because a calibration set can
+    # never contain hook samples: you do not know a sample is in antigen excess
+    # until something like this detector tells you.
+    pred_h = _asnp(panel["I_test"])[:, -1]              # noisy observed endpoint
+    true_h = _asnp(panel["I_test_clean"])[:, -1]        # noise-free equilibrium
+    lvl_h = _asnp(panel["concentration_level"])
+    cal_sel = ~hook_true & (IU < 2.5)                   # reliable range only
+    q_h = scp_quantile(nonconformity_scores(pred_h[cal_sel], true_h[cal_sel]),
+                       TARGET_DELTA)
+    theta_h, w_max_h = lock_thresholds(true_h[cal_sel], lvl_h[cal_sel])
+    lo_h, hi_h = scp_interval(pred_h, q_h)
+    reasons = abstention_reasons(lo_h, hi_h, theta_h, w_max_h, det["is_hook"])
+    hook_flag = reasons == HOOK_REASON
+
+    m = HK.sens_spec(det["is_hook"], hook_true)
+    print(f"    detector on {len(IU)} panel traces (label := dose >= 40 IU/mL, "
+          f"STRIP-SPECIFIC):")
+    print(f"      sensitivity {m['sensitivity']:.3f}   specificity "
+          f"{m['specificity']:.3f}   (window {hk_cfg.t_lo:.0f}-{hk_cfg.t_hi:.0f}s)")
+    print(f"    conformal layer re-locked on this panel's reliable range "
+          f"(n={int(cal_sel.sum())}):")
+    print(f"      SCP half-width q = {q_h:.2f} DN   theta = {theta_h:.1f} DN   "
+          f"w_max = {w_max_h:.2f} DN")
+    print(f"\n    {'dose IU/mL':>11s} {'hook?':>6s} {'I(900s)':>8s} {'width':>7s} "
+          f"{'call':>9s}  reason emitted")
+    for lv in sorted(set(IU.tolist())):
+        sel = IU == lv
+        i = int(np.flatnonzero(sel)[0])
+        r = reasons[sel]
+        top = max(set(r.tolist()), key=list(r).count)
+        short = {HOOK_REASON: "HOOK", STRADDLE_REASON: "straddle",
+                 WIDE_REASON: "too wide", KEEP_REASON: "report"}[top]
+        call = "POSITIVE" if pred_h[i] > theta_h else "negative"
+        print(f"    {lv:11.3f} {str(bool(hook_true[i])):>6s} {pred_h[i]:8.1f} "
+              f"{hi_h[i] - lo_h[i]:7.2f} {call:>9s}  {short}")
+
+    # The load-bearing point: on hook traces the interval is NARROW and the call
+    # is NEGATIVE -- width-based abstention is blind to exactly this case.
+    danger = hook_true & (pred_h <= theta_h)
+    if danger.any():
+        w_all = hi_h - lo_h
+        n_d = int(danger.sum())
+        print(f"\n    Of {n_d} hook traces reading NEGATIVE "
+              f"(forecast <= theta = {theta_h:.1f} DN) — the false negatives:")
+        print(f"      caught by the HOOK reason         : "
+              f"{int(np.sum(hook_flag[danger]))}/{n_d}")
+        print(f"      would have been caught by width   : "
+              f"{int(np.sum(w_all[danger] > w_max_h))}/{n_d}")
+        print(f"      would have been caught by straddle: "
+              f"{int(np.sum((lo_h[danger] < theta_h) & (hi_h[danger] > theta_h)))}/{n_d}")
+        print(f"      their mean interval is {w_all[danger].mean():.2f} DN wide vs "
+              f"w_max {w_max_h:.2f} DN —\n      well INSIDE tolerance. The "
+              f"forecast is not uncertain, it is confidently\n      wrong, which "
+              f"is why this needs a separate reason and not a wider band.")
+    assert hook_flag[hook_true].mean() >= 0.95, \
+        "hook reason must fire on >=95% of true hook traces"
+    assert not hook_flag[IU <= 2.5].any(), \
+        "hook reason must not fire on reliable-range doses"
+    print(f"\n    Emitted reason string: {HOOK_REASON!r}")
 
     # ---- (5) SCP vs WR-CP vs CV+/jackknife+ vs CQR, side by side --------------
     #  Calibrate on a MATCHED synthetic reference split (same generator as the
