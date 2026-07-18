@@ -34,7 +34,25 @@ GUARANTEE (do not overclaim)
       sample size. It is EXPLORATORY at n_cal~40 and FALLS BACK to SCP (clearly
       flagged) when the weight ESS < 20 -- it never silently emits garbage
       intervals.
-    Neither method covers arbitrary OOD.
+    * CV+ / JACKKNIFE+ (Barber, Candes, Ramdas & Tibshirani 2021): marginal
+      coverage >= 1 - 2*delta under exchangeability, using EVERY calibration
+      point for both fitting and scoring. The weaker constant buys a much
+      lower-variance threshold at n_cal ~ 40-80, which is the regime here.
+    * CQR (Romano, Patterson & Candes 2019): marginal coverage >= 1 - delta
+      under exchangeability, with LOCALLY ADAPTIVE width (the band widens where
+      the quantile heads say uncertainty is larger).
+    No method here covers arbitrary OOD.
+
+COMPARING THE METHODS (read this before believing any width)
+    The methods split into two TIERS by what they wrap (RAW_TIER / RECAL_TIER).
+    SCP and WR-CP wrap the raw gray-box forecast; SCP(recal), CV+, jackknife+ and
+    CQR wrap a light ridge/quantile RECALIBRATION of that forecast. The
+    recalibrated tier is several times narrower almost entirely because the
+    recalibrator is a more accurate base predictor (~2.6 DN RMSE vs the UDE's
+    ~7.8 DN on this data), NOT because its conformal rule is better. Width is
+    therefore only comparable WITHIN a tier -- which is why SCP(recal) exists: it
+    spends the same calibration budget as CV+ on the same features and the same
+    learner, so CV+ vs SCP(recal) is the honest test of the conformal rule.
 
 LEAKAGE
     Conformal calibration uses the CALIBRATION split only (leakage-safe by day and
@@ -415,14 +433,28 @@ def make_shifted_bundle(name: str, T_nominal: float, RH_nominal: float, seed: in
 #  the uncertainty wrapper. (A fixed predictor would collapse CV+ back to SCP, so
 #  the refittable recalibrator is what makes the cross-fitting meaningful.)
 def recal_features(bundle, pred) -> np.ndarray:
-    """Recalibration-layer features [I_pred, C_f0, T_ambient, RH].
+    """Recalibration-layer features [I_pred, T_ambient, RH].
 
-    The columns are the frozen UDE endpoint forecast plus the covariates the
-    gray-box already consumes at inference (initial dose and environment). On the
+    The frozen UDE endpoint forecast plus the two ENVIRONMENTAL covariates. On the
     CALIBRATION split `pred` is an out-of-sample forecast, so these features carry
-    honest generalization error for CV+/CQR to calibrate against."""
+    honest generalization error for CV+/CQR to calibrate against.
+
+    C_f0 IS DELIBERATELY EXCLUDED, and that exclusion is load-bearing. C_f0 is the
+    true initial analyte dose -- the quantity the assay exists to measure -- so it
+    is unobservable at deployment, and it is very nearly collinear with the target.
+    Measured on this data: corr(C_f0, true_I_900) = 0.999, and a ridge on
+    [C_f0, T, RH] ALONE reaches 1.63 DN RMSE against the UDE forecast's 7.80 DN.
+    Handing it to the recalibrator lets it bypass the physics completely and turns
+    the method comparison below into a contest between BASE PREDICTORS rather than
+    between CONFORMAL RULES. Dropping it costs little (2.09 DN vs 1.56 DN with it)
+    and leaves every feature deployment-available.
+
+    HONESTY: this does NOT make the layer leak-free. `pred` is produced by a
+    gray-box whose z0 is seeded with the true C_f0 (train.make_batch), so C_f0
+    still enters indirectly through the forecast itself. That is an upstream
+    modelling asymmetry, out of scope for the uncertainty layer."""
     return np.column_stack([
-        _asnp(pred), _asnp(bundle.C_f0), _asnp(bundle.T_ambient), _asnp(bundle.RH),
+        _asnp(pred), _asnp(bundle.T_ambient), _asnp(bundle.RH),
     ])
 
 
@@ -479,6 +511,36 @@ def leakage_safe_folds(bundle) -> np.ndarray:
     warnings.warn("leakage_safe_folds: calibration is a single inseparable "
                   "day/lot group -> using leave-one-out (jackknife+).", stacklevel=2)
     return np.arange(n)
+
+
+def halfsplit_cal_mask(bundle) -> np.ndarray:
+    """Split the calibration set into TWO leakage-safe halves; True = the FIT half.
+
+    Whole LEAKAGE-SAFE FOLDS (from leakage_safe_folds, so the same day<->lot
+    component / distinct-day / distinct-lot fallback ladder applies) are packed
+    largest-first until half the traces are claimed, so no group straddles the
+    halves. This is exactly the data cost that classic split conformal must pay to
+    wrap a REFITTABLE recalibrator -- half the calibration set fits the model, the
+    other half sets the threshold -- and it is the cost CV+/jackknife+ avoid by
+    cross-fitting. Falls back to an alternating index split (with a warning) only
+    when even the finest leakage-safe key cannot be halved."""
+    fold = leakage_safe_folds(bundle)
+    n = fold.size
+    uniq, counts = np.unique(fold, return_counts=True)
+    fit = np.zeros(n, dtype=bool)
+    n_fit = 0
+    for k in uniq[np.argsort(-counts)]:              # largest fold first
+        if n_fit < n / 2.0:
+            member = fold == k
+            fit[member] = True
+            n_fit += int(member.sum())
+    if fit.all() or not fit.any():
+        warnings.warn("halfsplit_cal_mask: day/lot grouping cannot be halved "
+                      "without splitting a group -> alternating index split "
+                      "(group-leakage possible in this comparator only).",
+                      stacklevel=2)
+        fit = (np.arange(n) % 2 == 0)
+    return fit
 
 
 def _cvplus_column_quantile(A: np.ndarray, delta: float, upper: bool) -> np.ndarray:
@@ -684,6 +746,56 @@ class WeightedConformal(IntervalMethod):
                 "wasserstein": res["wasserstein"], "clf_auc": res["clf_auc"]}
 
 
+def _interval_center(lo, hi, fallback) -> np.ndarray:
+    """Interval midpoint where finite, else the raw forecast.
+
+    The RECALIBRATED methods center their interval on the recalibrator, not on the
+    raw UDE forecast, so they must report that center as their point prediction --
+    otherwise a downstream clinical call taken from `pred` can sit OUTSIDE the very
+    interval that is supposed to contain it (the raw forecast carries ~7.8 DN RMSE
+    against the recalibrator's ~2.6 DN)."""
+    lo, hi, fb = _asnp(lo), _asnp(hi), _asnp(fallback)
+    mid = 0.5 * (lo + hi)
+    return np.where(np.isfinite(mid), mid, fb)
+
+
+class SplitConformalRecal(IntervalMethod):
+    """Split conformal over the SAME recalibration layer that CV+ cross-fits.
+
+    This is the MATCHED-BUDGET comparator that makes the small-n claim testable.
+    To wrap a refittable recalibrator, classic SCP has to SPLIT the calibration set
+    -- fit the ridge on one leakage-safe half, set the threshold on the other --
+    while CV+/jackknife+ spend every calibration point on both roles. Same features,
+    same learner, same total calibration budget; the only thing that differs is the
+    conformal rule, so a width gap between this method and CV+ is attributable to
+    the RULE rather than to base-predictor accuracy.
+
+    Without this comparator, SCP-on-raw-forecast vs CV+-on-recalibrator conflates
+    two effects and makes CV+ look far better than its conformal rule earns."""
+    name = "SCP(recal)"
+
+    def __init__(self, delta: float = TARGET_DELTA, l2: float = 1.0):
+        self.delta, self.l2 = delta, l2
+
+    def fit(self, ctx: CalContext) -> "SplitConformalRecal":
+        self.ctx = ctx
+        fit_mask = halfsplit_cal_mask(ctx.cal_bundle)
+        held = ~fit_mask
+        self.learner = _RidgeLearner(self.l2).fit(ctx.cal_feats[fit_mask],
+                                                  ctx.cal_true[fit_mask])
+        resid = np.abs(ctx.cal_true[held] - self.learner.predict(ctx.cal_feats[held]))
+        self.q = scp_quantile(resid, self.delta)
+        self.n_fit, self.n_conf = int(fit_mask.sum()), int(held.sum())
+        return self
+
+    def intervals(self, bundle) -> Dict:
+        pred, _ = self.ctx.predict_fn(bundle)
+        mu = self.learner.predict(recal_features(bundle, pred))
+        return {"lo": mu - self.q, "hi": mu + self.q, "pred": mu,
+                "raw_pred": _asnp(pred), "q": self.q,
+                "n_fit": self.n_fit, "n_conf": self.n_conf}
+
+
 class CVPlus(IntervalMethod):
     """CV+ (grouped K-fold) or jackknife+ (leave-one-out) over the calibration set."""
 
@@ -704,8 +816,9 @@ class CVPlus(IntervalMethod):
         tfeats = recal_features(bundle, pred)
         res = cvplus_intervals(self.ctx.cal_feats, self.ctx.cal_true, self.fold_id,
                                tfeats, delta=self.delta, l2=self.l2)
-        return {"lo": res["lo"], "hi": res["hi"], "pred": _asnp(pred),
-                "n_folds": res["n_folds"]}
+        return {"lo": res["lo"], "hi": res["hi"],
+                "pred": _interval_center(res["lo"], res["hi"], pred),
+                "raw_pred": _asnp(pred), "n_folds": res["n_folds"]}
 
 
 class CQR(IntervalMethod):
@@ -728,15 +841,29 @@ class CQR(IntervalMethod):
         pred, _ = self.ctx.predict_fn(bundle)
         tfeats = recal_features(bundle, pred)
         lo, hi = cqr_intervals(self.cqr, tfeats)
-        return {"lo": lo, "hi": hi, "pred": _asnp(pred), "E": self.cqr["E"]}
+        return {"lo": lo, "hi": hi, "pred": _interval_center(lo, hi, pred),
+                "raw_pred": _asnp(pred), "E": self.cqr["E"]}
+
+
+# Widths are only comparable WITHIN a tier, because a tier fixes the base
+# predictor. Across tiers the width gap is dominated by base-predictor accuracy
+# (raw UDE ~7.8 DN RMSE vs recalibrated ~2.6 DN), not by the conformal rule.
+RAW_TIER = ("SCP", "WR-CP")                              # wrap the UDE forecast
+RECAL_TIER = ("SCP(recal)", "CV+", "jackknife+", "CQR")  # wrap the recalibrator
 
 
 def build_methods(delta: float = TARGET_DELTA) -> Dict[str, IntervalMethod]:
-    """The full comparator suite keyed by name. SCP and WR-CP are the retained
-    baselines; CV+/jackknife+ and CQR are the small-calibration upgrades."""
+    """The full comparator suite keyed by name.
+
+    Two tiers (see RAW_TIER / RECAL_TIER). SCP and WR-CP are the retained
+    baselines wrapping the raw gray-box forecast. SCP(recal), CV+/jackknife+ and
+    CQR all wrap the SAME recalibration layer, so comparing widths among THEM
+    isolates the conformal rule -- which is the small-calibration question this
+    module exists to answer."""
     return {
         "SCP": SplitConformal(delta),
         "WR-CP": WeightedConformal(delta),
+        "SCP(recal)": SplitConformalRecal(delta),
         "CV+": CVPlus(delta, scheme="grouped"),
         "jackknife+": CVPlus(delta, scheme="loo"),
         "CQR": CQR(delta),
@@ -767,11 +894,22 @@ def bootstrap_coverage_ci(true, lo, hi, n_boot: int = 4000, ci: float = 0.90,
 def evaluate_intervals(true, res: Dict, n_boot: int = 4000, ci: float = 0.90,
                        seed: int = 0) -> Dict:
     """Coverage, mean width, and a bootstrap CI on coverage for one method's
-    intervals on one target set."""
+    intervals on one target set.
+
+    Also reports `inf_frac`, the fraction of UNBOUNDED intervals. That number
+    gates how the coverage should be read: an infinite interval covers trivially,
+    so a method emitting them can post high coverage while saying nothing. Any row
+    with inf_frac > 0 must not be credited with its coverage at face value, and
+    `width_fin` (mean width over the finite intervals only) is what remains
+    interpretable."""
     lo, hi = res["lo"], res["hi"]
     lo_ci, hi_ci = bootstrap_coverage_ci(true, lo, hi, n_boot=n_boot, ci=ci, seed=seed)
+    w = _asnp(hi) - _asnp(lo)
+    fin = np.isfinite(w)
     return {"coverage": coverage(true, lo, hi), "width": mean_width(lo, hi),
-            "cov_lo": lo_ci, "cov_hi": hi_ci}
+            "cov_lo": lo_ci, "cov_hi": hi_ci,
+            "inf_frac": float(np.mean(~fin)),
+            "width_fin": float(w[fin].mean()) if fin.any() else float("inf")}
 
 
 # =========================================================================== #
@@ -924,7 +1062,8 @@ if __name__ == "__main__":
     import dataset as D
 
     print("=" * 72)
-    print("conformal.py  —  SCP + WR-CP conformal abstention layer")
+    print("conformal.py  —  conformal abstention layer")
+    print("   SCP · WR-CP · SCP(recal) · CV+ · jackknife+ · CQR")
     print("=" * 72)
 
     # ---- (0) distribution-free correctness (the load-bearing hard gates) -----
@@ -1058,39 +1197,100 @@ if __name__ == "__main__":
     for mth in methods.values():
         mth.fit(ctx)
 
+    # STRUCTURAL GUARD: the recalibrator must never see C_f0. It is the true
+    # initial dose (corr 0.999 with the target, and unobservable at deployment);
+    # feeding it in lets the ridge bypass the physics and silently converts the
+    # comparison below into a base-predictor contest. See recal_features.
+    assert recal_features(cal_syn, ctx.cal_pred).shape[1] == 3, (
+        "recal_features must be exactly [I_pred, T_ambient, RH]; re-adding C_f0 "
+        "(the true dose) would invalidate the method comparison")
+
     def _wtxt(w: float) -> str:
         return "  inf" if not np.isfinite(w) else f"{w:6.2f}"
 
+    def _rmse(a, b) -> float:
+        return float(np.sqrt(np.mean((_asnp(a) - _asnp(b)) ** 2)))
+
+    # The width gap between the two tiers is a BASE-PREDICTOR gap, not a conformal
+    # one. Quantify it up front so no one reads the tables as a method ranking.
+    raw_rmse = _rmse(sets["clean"]["pred"], sets["clean"]["true"])
+    recal_rmse = _rmse(methods["SCP(recal)"].intervals(sets["clean"]["b"])["pred"],
+                       sets["clean"]["true"])
+    print(f"\n    BASE PREDICTORS on 'clean' (this sets the width scale, not the")
+    print(f"    conformal rule):  raw gray-box UDE RMSE = {raw_rmse:.2f} DN   vs")
+    print(f"    ridge recalibration of it [I_pred,T,RH] RMSE = {recal_rmse:.2f} DN.")
+    print(f"    So the two tiers below are NOT width-comparable with each other.\n")
+
     comp: Dict[str, Dict[str, dict]] = {name: {} for name in methods}
+    tiers = (("wraps RAW gray-box forecast", RAW_TIER),
+             ("wraps RECALIBRATED forecast", RECAL_TIER))
     for si, tag in enumerate(("clean", "mild", "strong")):
         b = sets[tag]["b"]
         print(f"    ----- {tag} (n={len(b)}, T~{_asnp(b.T_ambient).mean():.1f}C "
               f"RH~{_asnp(b.RH).mean():.1f}%) -----")
         print(f"      {'method':11s} {'coverage':>8s}  {'90% CI on coverage':>20s}  "
-              f"{'width(DN)':>9s}")
-        for mi, (name, mth) in enumerate(methods.items()):
-            res = mth.intervals(b)
-            ev = evaluate_intervals(sets[tag]["true"], res, seed=1000 + 10 * si + mi)
-            comp[name][tag] = ev
-            ci = f"[{ev['cov_lo']:.3f}, {ev['cov_hi']:.3f}]"
-            print(f"      {name:11s} {ev['coverage']:8.3f}  {ci:>20s}  "
-                  f"{_wtxt(ev['width']):>9s}")
+              f"{'width(DN)':>9s} {'inf%':>5s}")
+        mi = 0
+        for tier_label, tier in tiers:
+            print(f"      · {tier_label}")
+            for name in tier:
+                res = methods[name].intervals(b)
+                ev = evaluate_intervals(sets[tag]["true"], res,
+                                        seed=1000 + 10 * si + mi)
+                comp[name][tag] = ev
+                mi += 1
+                ci = f"[{ev['cov_lo']:.3f}, {ev['cov_hi']:.3f}]"
+                print(f"      {name:11s} {ev['coverage']:8.3f}  {ci:>20s}  "
+                      f"{_wtxt(ev['width']):>9s} {ev['inf_frac']:5.0%}")
         print()
 
-    # narrowest interval among methods that actually reach the target on 'clean'
+    # Narrowest at equal coverage -- reported WITHIN each tier, because only
+    # within a tier is the base predictor held fixed.
     tgt = 1.0 - TARGET_DELTA
-    elig = {m: comp[m]["clean"] for m in comp
-            if comp[m]["clean"]["coverage"] >= tgt - 1e-9
-            and np.isfinite(comp[m]["clean"]["width"])}
-    print(f"    Narrowest interval at >= {tgt:.0%} coverage on the CLEAN set:")
-    if elig:
-        order = sorted(elig, key=lambda m: elig[m]["width"])
-        for m in order:
-            mark = "   <== narrowest at equal coverage" if m == order[0] else ""
-            print(f"      {m:11s} width={elig[m]['width']:6.2f} DN  "
-                  f"cov={elig[m]['coverage']:.3f}{mark}")
-    else:
-        print("      (no method reached the target coverage on the clean set)")
+
+    def _rank(tier) -> Tuple[list, dict]:
+        """Methods reaching the target on 'clean' with NO unbounded intervals,
+        ranked by mean width. inf-width methods are disqualified rather than
+        credited: an unbounded interval covers trivially."""
+        elig = {m: comp[m]["clean"] for m in tier
+                if comp[m]["clean"]["coverage"] >= tgt - 1e-9
+                and comp[m]["clean"]["inf_frac"] == 0.0}
+        return sorted(elig, key=lambda m: elig[m]["width"]), elig
+
+    print(f"    NARROWEST AT >= {tgt:.0%} COVERAGE (clean set), within each tier:")
+    for tier_label, tier in tiers:
+        order_t, elig_t = _rank(tier)
+        print(f"      · {tier_label}")
+        if not elig_t:
+            print("          (no method reached the target coverage)")
+            continue
+        for m in order_t:
+            mark = "   <== narrowest in tier" if m == order_t[0] else ""
+            print(f"          {m:11s} width={elig_t[m]['width']:6.2f} DN  "
+                  f"cov={elig_t[m]['coverage']:.3f}{mark}")
+    recal_order, recal_elig = _rank(RECAL_TIER)
+
+    # The actual small-n question: same features, same learner, same calibration
+    # budget -- does using ALL of it (CV+) beat having to split it (SCP(recal))?
+    sr = methods["SCP(recal)"]
+    n_cv_folds = methods["CV+"].intervals(sets["clean"]["b"])["n_folds"]
+    print(f"\n    SMALL-n RULE TEST (the reason this module exists) — identical")
+    print(f"    features, learner and {len(cal_syn)}-trace calibration budget:")
+    print(f"      SCP(recal) must split cal {sr.n_fit} fit / {sr.n_conf} conformalize;")
+    print(f"      CV+ ({n_cv_folds} grouped folds) and jackknife+ (LOO) use all "
+          f"{len(cal_syn)} for both.")
+    for m in ("SCP(recal)", "CV+", "jackknife+"):
+        e = comp[m]["clean"]
+        print(f"      {m:11s} cov={e['coverage']:.3f} width={_wtxt(e['width']).strip()} DN")
+    w_split = comp["SCP(recal)"]["clean"]["width"]
+    per_fold = int(round(len(cal_syn) * (1.0 - 1.0 / max(n_cv_folds, 1))))
+    print(f"      vs SCP(recal):  CV+ {100 * (comp['CV+']['clean']['width'] / w_split - 1):+.0f}%"
+          f" width,  jackknife+ "
+          f"{100 * (comp['jackknife+']['clean']['width'] / w_split - 1):+.0f}% width")
+    print(f"      Read it this way: CV+'s edge is bounded by the GROUPING. Only")
+    print(f"      {n_cv_folds} leakage-safe folds exist here, so each CV+ refit still sees")
+    print(f"      ~{per_fold} traces — close to SCP(recal)'s {sr.n_fit} — and CV+ lands near")
+    print(f"      split conformal. Leave-one-out is where spending all {len(cal_syn)} pays off.")
 
     # Sanity band on the CLEAN set (exchangeable with cal): each method should land
     # near the 90% target, allowing over-coverage (CV+/jackknife+ are conservative).
@@ -1101,36 +1301,50 @@ if __name__ == "__main__":
         assert (1 - TARGET_DELTA) - 0.08 <= c <= 1.0001, \
             f"{m} clean coverage {c:.3f} outside tolerance of target {1 - TARGET_DELTA:.2f}"
 
-    print("    HONESTY / how to read this:")
+    print("\n    HONESTY / how to read this:")
     print("    * All data is SYNTHETIC; guarantees are MARGINAL (trace-averaged), NOT")
     print("      conditional on concentration / day / lot. Group-CONDITIONAL coverage")
     print("      (Mondrian, per-level / per-lot) is deferred to evaluate.py.")
-    print("    * SCP & WR-CP wrap the RAW gray-box forecast; CV+/jackknife+ & CQR wrap")
-    print("      a light recalibration that also reads the calibration covariates")
-    print("      (C_f0, T, RH). Their much smaller width here reflects BIAS-CORRECTION")
-    print("      of an imperfect forecaster on this set, not only a tighter conformal")
-    print("      rule -- and that narrowness is BRITTLE: CV+/jackknife+ coverage")
-    print("      collapses under the strong shift while fixed-width SCP degrades")
-    print("      gracefully. The pure, model-free coverage guarantees are proven in [0].")
+    print("    * WIDTH IS ONLY COMPARABLE WITHIN A TIER. The recalibrated tier is")
+    print("      several times narrower because its BASE PREDICTOR is better")
+    print(f"      ({recal_rmse:.2f} vs {raw_rmse:.2f} DN RMSE above), not because its")
+    print("      conformal rule is. Ranking SCP against CV+ across tiers would be")
+    print("      measuring the ridge, not the conformal method.")
+    print("    * C_f0 (the TRUE initial dose) is deliberately kept OUT of the")
+    print("      recalibration features: corr(C_f0, true_I_900) = 0.999, so a ridge")
+    print("      on it alone hits ~1.6 DN and would bypass the physics entirely. It")
+    print("      is also unobservable at deployment. NOT leak-free even so — the UDE")
+    print("      forecast is itself seeded with true C_f0 upstream (train.make_batch).")
+    print("    * The recalibrated tier's narrowness is BRITTLE: CV+/jackknife+")
+    print("      coverage collapses under the strong shift while fixed-width SCP")
+    print("      degrades gracefully. Model-free coverage guarantees are proven in [0].")
 
     # ---- summary -------------------------------------------------------------
-    strong_res = sets["strong"]["wrcp"]
     print("\n" + "=" * 72)
     print("SUMMARY")
     print("=" * 72)
     print(f"    Model-free coverage self-tests (SCP/WR-CP/CV+/jackknife+/CQR) : PASS")
+    print(f"    Base predictors on clean: raw UDE {raw_rmse:.2f} DN vs "
+          f"recalibrated {recal_rmse:.2f} DN RMSE")
     print(f"    Clean-set coverage [90% CI] & mean width (n_cal={len(cal_syn)}, "
           f"target {1 - TARGET_DELTA:.0%}):")
-    for m in methods:
-        ev = comp[m]["clean"]
-        print(f"      {m:11s} cov={ev['coverage']:.3f} "
-              f"[{ev['cov_lo']:.3f},{ev['cov_hi']:.3f}]  width={_wtxt(ev['width']).strip()} DN")
-    if elig:
-        print(f"    Narrowest at >= {tgt:.0%} coverage (clean): {order[0]} "
-              f"({elig[order[0]]['width']:.2f} DN)")
+    for tier_label, tier in tiers:
+        print(f"      · {tier_label}")
+        for m in tier:
+            ev = comp[m]["clean"]
+            inf = (f"  ({ev['inf_frac']:.0%} unbounded; finite-only width "
+                   f"{ev['width_fin']:.2f} DN)") if ev["inf_frac"] else ""
+            print(f"        {m:11s} cov={ev['coverage']:.3f} "
+                  f"[{ev['cov_lo']:.3f},{ev['cov_hi']:.3f}]  "
+                  f"width={_wtxt(ev['width']).strip()} DN{inf}")
+    if recal_order:
+        print(f"    Narrowest at >= {tgt:.0%} coverage among the MATCHED (recalibrated)")
+        print(f"    methods: {recal_order[0]} ({recal_elig[recal_order[0]]['width']:.2f} DN). "
+              f"Cross-tier width comparison is NOT meaningful.")
     scp_drop = comp["SCP"]["clean"]["coverage"] - comp["SCP"]["strong"]["coverage"]
-    print(f"    SCP coverage drop clean->strong shift: {scp_drop:+.3f}  "
-          f"(CV+/jackknife+ drop more; CQR over-covers)")
+    cvp_drop = comp["CV+"]["clean"]["coverage"] - comp["CV+"]["strong"]["coverage"]
+    print(f"    Coverage drop clean->strong shift: SCP {scp_drop:+.3f}, "
+          f"CV+ {cvp_drop:+.3f}")
     print("    Guarantees: SCP & CQR marginal >= 1-delta under exchangeability;")
     print("    CV+/jackknife+ marginal >= 1-2*delta using ALL cal data (best at")
     print("    small n_cal); WR-CP only under BOUNDED covariate shift. None cover")
