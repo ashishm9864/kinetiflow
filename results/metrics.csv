@@ -1197,10 +1197,10 @@ hybrid,gray-box,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,endpoint_
 hybrid,gray-box,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,coverage,0.85
 hybrid,gray-box,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,mean_width_DN,7.50897216796875
 hybrid,TCN,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,endpoint_rmse_DN,2.940611324581699
-hybrid,TCN,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,coverage,0.9833333333333333
+hybrid,TCN,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,coverage,0.9833333333333332
 hybrid,TCN,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,mean_width_DN,13.247051239013672
 hybrid,hybrid,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,endpoint_rmse_DN,1.849802903862021
-hybrid,hybrid,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,coverage,0.9333333333333333
+hybrid,hybrid,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,coverage,0.9333333333333332
 hybrid,hybrid,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,mean_width_DN,7.515369436080531
 hybrid,gray-box,SCP,clean,ALL,novelty-arbitrated,200,endpoint_rmse_DN,7.798801678777672
 hybrid,gray-box,SCP,clean,ALL,novelty-arbitrated,200,coverage,0.92
@@ -1211,25 +1211,124 @@ hybrid,gray-box,SCP,mild shift,ALL,novelty-arbitrated,200,mean_width_DN,29.01142
 hybrid,gray-box,SCP,strong shift,ALL,novelty-arbitrated,200,endpoint_rmse_DN,10.699094134647362
 hybrid,gray-box,SCP,strong shift,ALL,novelty-arbitrated,200,coverage,0.8
 hybrid,gray-box,SCP,strong shift,ALL,novelty-arbitrated,200,mean_width_DN,29.011428833007812
-hybrid,TCN,SCP,clean,ALL,novelty-arbitrated,200,endpoint_rmse_DN,22.611829169681346
+hybrid,TCN,SCP,clean,ALL,novelty-arbitrated,200,endpoint_rmse_DN,22.611829169681343
 hybrid,TCN,SCP,clean,ALL,novelty-arbitrated,200,coverage,0.895
-hybrid,TCN,SCP,clean,ALL,novelty-arbitrated,200,mean_width_DN,93.69636535644531
+hybrid,TCN,SCP,clean,ALL,novelty-arbitrated,200,mean_width_DN,93.69636535644533
 hybrid,TCN,SCP,mild shift,ALL,novelty-arbitrated,200,endpoint_rmse_DN,21.875787102114227
 hybrid,TCN,SCP,mild shift,ALL,novelty-arbitrated,200,coverage,0.91
-hybrid,TCN,SCP,mild shift,ALL,novelty-arbitrated,200,mean_width_DN,93.69636535644531
+hybrid,TCN,SCP,mild shift,ALL,novelty-arbitrated,200,mean_width_DN,93.69636535644533
 hybrid,TCN,SCP,strong shift,ALL,novelty-arbitrated,200,endpoint_rmse_DN,18.390646800316908
 hybrid,TCN,SCP,strong shift,ALL,novelty-arbitrated,200,coverage,0.99
-hybrid,TCN,SCP,strong shift,ALL,novelty-arbitrated,200,mean_width_DN,93.69636535644531
+hybrid,TCN,SCP,strong shift,ALL,novelty-arbitrated,200,mean_width_DN,93.69636535644533
 hybrid,hybrid,SCP,clean,ALL,novelty-arbitrated,200,endpoint_rmse_DN,9.053443760952536
 hybrid,hybrid,SCP,clean,ALL,novelty-arbitrated,200,coverage,0.9
 hybrid,hybrid,SCP,clean,ALL,novelty-arbitrated,200,mean_width_DN,29.917999267578125
-hybrid,hybrid,SCP,mild shift,ALL,novelty-arbitrated,200,endpoint_rmse_DN,9.329238804616933
+hybrid,hybrid,SCP,mild shift,ALL,novelty-arbitrated,200,endpoint_rmse_DN,9.329238804616931
 hybrid,hybrid,SCP,mild shift,ALL,novelty-arbitrated,200,coverage,0.88
 hybrid,hybrid,SCP,mild shift,ALL,novelty-arbitrated,200,mean_width_DN,29.917999267578125
 hybrid,hybrid,SCP,strong shift,ALL,novelty-arbitrated,200,endpoint_rmse_DN,10.882455737232023
 hybrid,hybrid,SCP,strong shift,ALL,novelty-arbitrated,200,coverage,0.815
 hybrid,hybrid,SCP,strong shift,ALL,novelty-arbitrated,200,mean_width_DN,29.917999267578125
 hybrid,hybrid,SCP,in-dist (traces.pt test),ALL,novelty-arbitrated,60,mean_lambda,0.7375642314721771
-hybrid,hybrid,SCP,clean,ALL,novelty-arbitrated,200,mean_lambda,0.9525343086047073
-hybrid,hybrid,SCP,mild shift,ALL,novelty-arbitrated,200,mean_lambda,0.9578303825690299
+hybrid,hybrid,SCP,clean,ALL,novelty-arbitrated,200,mean_lambda,0.9525343086047072
+hybrid,hybrid,SCP,mild shift,ALL,novelty-arbitrated,200,mean_lambda,0.95783038256903
 hybrid,hybrid,SCP,strong shift,ALL,novelty-arbitrated,200,mean_lambda,0.994160633523569
+residual_arch,mlp,SCP,in-dist (traces.pt test),ALL,seed0,60,endpoint_rmse_DN,2.6849050247625583
+residual_arch,mlp,SCP,in-dist (traces.pt test),ALL,seed0,60,n_params,4674.0
+residual_arch,mlp,SCP,clean,ALL,seed0,200,coverage,0.92
+residual_arch,mlp,SCP,clean,ALL,seed0,200,mean_width_DN,29.011428833007812
+residual_arch,mlp,SCP,clean,ALL,seed0,200,endpoint_rmse_DN,7.798801678777672
+residual_arch,mlp,SCP,mild shift,ALL,seed0,200,coverage,0.905
+residual_arch,mlp,SCP,mild shift,ALL,seed0,200,mean_width_DN,29.011428833007812
+residual_arch,mlp,SCP,mild shift,ALL,seed0,200,endpoint_rmse_DN,8.216369007926177
+residual_arch,mlp,SCP,strong shift,ALL,seed0,200,coverage,0.8
+residual_arch,mlp,SCP,strong shift,ALL,seed0,200,mean_width_DN,29.011428833007812
+residual_arch,mlp,SCP,strong shift,ALL,seed0,200,endpoint_rmse_DN,10.699094134647362
+residual_arch,mlp,SCP,in-dist (traces.pt test),ALL,seed1,60,endpoint_rmse_DN,2.9519673522154735
+residual_arch,mlp,SCP,in-dist (traces.pt test),ALL,seed1,60,n_params,4674.0
+residual_arch,mlp,SCP,clean,ALL,seed1,200,coverage,0.89
+residual_arch,mlp,SCP,clean,ALL,seed1,200,mean_width_DN,29.7359619140625
+residual_arch,mlp,SCP,clean,ALL,seed1,200,endpoint_rmse_DN,7.343491720184379
+residual_arch,mlp,SCP,mild shift,ALL,seed1,200,coverage,0.88
+residual_arch,mlp,SCP,mild shift,ALL,seed1,200,mean_width_DN,29.7359619140625
+residual_arch,mlp,SCP,mild shift,ALL,seed1,200,endpoint_rmse_DN,7.963163992306787
+residual_arch,mlp,SCP,strong shift,ALL,seed1,200,coverage,0.88
+residual_arch,mlp,SCP,strong shift,ALL,seed1,200,mean_width_DN,29.7359619140625
+residual_arch,mlp,SCP,strong shift,ALL,seed1,200,endpoint_rmse_DN,9.279831657320148
+residual_arch,mlp,SCP,in-dist (traces.pt test),ALL,seed2,60,endpoint_rmse_DN,3.376467930936282
+residual_arch,mlp,SCP,in-dist (traces.pt test),ALL,seed2,60,n_params,4674.0
+residual_arch,mlp,SCP,clean,ALL,seed2,200,coverage,0.88
+residual_arch,mlp,SCP,clean,ALL,seed2,200,mean_width_DN,27.35224151611328
+residual_arch,mlp,SCP,clean,ALL,seed2,200,endpoint_rmse_DN,8.65656320170967
+residual_arch,mlp,SCP,mild shift,ALL,seed2,200,coverage,0.825
+residual_arch,mlp,SCP,mild shift,ALL,seed2,200,mean_width_DN,27.35224151611328
+residual_arch,mlp,SCP,mild shift,ALL,seed2,200,endpoint_rmse_DN,9.98144581971839
+residual_arch,mlp,SCP,strong shift,ALL,seed2,200,coverage,0.78
+residual_arch,mlp,SCP,strong shift,ALL,seed2,200,mean_width_DN,27.35224151611328
+residual_arch,mlp,SCP,strong shift,ALL,seed2,200,endpoint_rmse_DN,11.678767297684038
+residual_arch,fourier,SCP,in-dist (traces.pt test),ALL,seed0,60,endpoint_rmse_DN,6.243796614678277
+residual_arch,fourier,SCP,in-dist (traces.pt test),ALL,seed0,60,n_params,4719.0
+residual_arch,fourier,SCP,clean,ALL,seed0,200,coverage,0.9
+residual_arch,fourier,SCP,clean,ALL,seed0,200,mean_width_DN,9.355278015136719
+residual_arch,fourier,SCP,clean,ALL,seed0,200,endpoint_rmse_DN,3.105852954780385
+residual_arch,fourier,SCP,mild shift,ALL,seed0,200,coverage,0.83
+residual_arch,fourier,SCP,mild shift,ALL,seed0,200,mean_width_DN,9.355278015136719
+residual_arch,fourier,SCP,mild shift,ALL,seed0,200,endpoint_rmse_DN,3.4856529718890097
+residual_arch,fourier,SCP,strong shift,ALL,seed0,200,coverage,0.705
+residual_arch,fourier,SCP,strong shift,ALL,seed0,200,mean_width_DN,9.355278015136719
+residual_arch,fourier,SCP,strong shift,ALL,seed0,200,endpoint_rmse_DN,4.329362234172986
+residual_arch,fourier,SCP,in-dist (traces.pt test),ALL,seed1,60,endpoint_rmse_DN,6.097183381749384
+residual_arch,fourier,SCP,in-dist (traces.pt test),ALL,seed1,60,n_params,4719.0
+residual_arch,fourier,SCP,clean,ALL,seed1,200,coverage,0.915
+residual_arch,fourier,SCP,clean,ALL,seed1,200,mean_width_DN,9.76226806640625
+residual_arch,fourier,SCP,clean,ALL,seed1,200,endpoint_rmse_DN,3.234244368625074
+residual_arch,fourier,SCP,mild shift,ALL,seed1,200,coverage,0.85
+residual_arch,fourier,SCP,mild shift,ALL,seed1,200,mean_width_DN,9.76226806640625
+residual_arch,fourier,SCP,mild shift,ALL,seed1,200,endpoint_rmse_DN,3.747413380392045
+residual_arch,fourier,SCP,strong shift,ALL,seed1,200,coverage,0.66
+residual_arch,fourier,SCP,strong shift,ALL,seed1,200,mean_width_DN,9.76226806640625
+residual_arch,fourier,SCP,strong shift,ALL,seed1,200,endpoint_rmse_DN,4.558021435357023
+residual_arch,fourier,SCP,in-dist (traces.pt test),ALL,seed2,60,endpoint_rmse_DN,5.809970836928052
+residual_arch,fourier,SCP,in-dist (traces.pt test),ALL,seed2,60,n_params,4719.0
+residual_arch,fourier,SCP,clean,ALL,seed2,200,coverage,0.895
+residual_arch,fourier,SCP,clean,ALL,seed2,200,mean_width_DN,12.186332702636719
+residual_arch,fourier,SCP,clean,ALL,seed2,200,endpoint_rmse_DN,4.1580007785311555
+residual_arch,fourier,SCP,mild shift,ALL,seed2,200,coverage,0.905
+residual_arch,fourier,SCP,mild shift,ALL,seed2,200,mean_width_DN,12.186332702636719
+residual_arch,fourier,SCP,mild shift,ALL,seed2,200,endpoint_rmse_DN,4.418407806299525
+residual_arch,fourier,SCP,strong shift,ALL,seed2,200,coverage,0.755
+residual_arch,fourier,SCP,strong shift,ALL,seed2,200,mean_width_DN,12.186332702636719
+residual_arch,fourier,SCP,strong shift,ALL,seed2,200,endpoint_rmse_DN,5.2055402162903945
+residual_arch,deeponet,SCP,in-dist (traces.pt test),ALL,seed0,60,endpoint_rmse_DN,5.181405481021676
+residual_arch,deeponet,SCP,in-dist (traces.pt test),ALL,seed0,60,n_params,4680.0
+residual_arch,deeponet,SCP,clean,ALL,seed0,200,coverage,0.825
+residual_arch,deeponet,SCP,clean,ALL,seed0,200,mean_width_DN,16.101638793945312
+residual_arch,deeponet,SCP,clean,ALL,seed0,200,endpoint_rmse_DN,5.806222706811266
+residual_arch,deeponet,SCP,mild shift,ALL,seed0,200,coverage,0.695
+residual_arch,deeponet,SCP,mild shift,ALL,seed0,200,mean_width_DN,16.101638793945312
+residual_arch,deeponet,SCP,mild shift,ALL,seed0,200,endpoint_rmse_DN,7.530784280514061
+residual_arch,deeponet,SCP,strong shift,ALL,seed0,200,coverage,0.33
+residual_arch,deeponet,SCP,strong shift,ALL,seed0,200,mean_width_DN,16.101638793945312
+residual_arch,deeponet,SCP,strong shift,ALL,seed0,200,endpoint_rmse_DN,10.651969413001751
+residual_arch,deeponet,SCP,in-dist (traces.pt test),ALL,seed1,60,endpoint_rmse_DN,3.0576092053913424
+residual_arch,deeponet,SCP,in-dist (traces.pt test),ALL,seed1,60,n_params,4680.0
+residual_arch,deeponet,SCP,clean,ALL,seed1,200,coverage,0.835
+residual_arch,deeponet,SCP,clean,ALL,seed1,200,mean_width_DN,24.674514770507812
+residual_arch,deeponet,SCP,clean,ALL,seed1,200,endpoint_rmse_DN,8.40235745924287
+residual_arch,deeponet,SCP,mild shift,ALL,seed1,200,coverage,0.83
+residual_arch,deeponet,SCP,mild shift,ALL,seed1,200,mean_width_DN,24.674514770507812
+residual_arch,deeponet,SCP,mild shift,ALL,seed1,200,endpoint_rmse_DN,9.534140731788634
+residual_arch,deeponet,SCP,strong shift,ALL,seed1,200,coverage,0.455
+residual_arch,deeponet,SCP,strong shift,ALL,seed1,200,mean_width_DN,24.674514770507812
+residual_arch,deeponet,SCP,strong shift,ALL,seed1,200,endpoint_rmse_DN,17.23606215282012
+residual_arch,deeponet,SCP,in-dist (traces.pt test),ALL,seed2,60,endpoint_rmse_DN,3.48586769445089
+residual_arch,deeponet,SCP,in-dist (traces.pt test),ALL,seed2,60,n_params,4680.0
+residual_arch,deeponet,SCP,clean,ALL,seed2,200,coverage,0.96
+residual_arch,deeponet,SCP,clean,ALL,seed2,200,mean_width_DN,22.436737060546875
+residual_arch,deeponet,SCP,clean,ALL,seed2,200,endpoint_rmse_DN,5.004985738763727
+residual_arch,deeponet,SCP,mild shift,ALL,seed2,200,coverage,0.97
+residual_arch,deeponet,SCP,mild shift,ALL,seed2,200,mean_width_DN,22.436737060546875
+residual_arch,deeponet,SCP,mild shift,ALL,seed2,200,endpoint_rmse_DN,5.788053403694032
+residual_arch,deeponet,SCP,strong shift,ALL,seed2,200,coverage,0.69
+residual_arch,deeponet,SCP,strong shift,ALL,seed2,200,mean_width_DN,22.436737060546875
+residual_arch,deeponet,SCP,strong shift,ALL,seed2,200,endpoint_rmse_DN,9.5474027903188

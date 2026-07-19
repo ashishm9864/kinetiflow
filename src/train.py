@@ -227,10 +227,20 @@ def eval_loss(model: MechanisticODE, meas: MeasurementModel,
 #  Training                                                                   #
 # --------------------------------------------------------------------------- #
 def train(train_bundle: "D.TraceBundle", cal_bundle: "D.TraceBundle",
-          cfg: TrainConfig) -> Dict:
+          cfg: TrainConfig, core_factory=None) -> Dict:
+    """Train the gray-box UDE (or Baseline A) on `train_bundle`.
+
+    `core_factory` is an optional zero-argument builder returning the
+    MechanisticODE core. It exists so an alternative RESIDUAL ARCHITECTURE can be
+    swapped in (see operator_residual.py) while every other detail of the
+    protocol -- frozen kinetics, optics init, normalization, optimizer, schedule,
+    early stopping -- stays byte-identical, which is what makes an architecture
+    comparison controlled. Default None reproduces the committed behaviour
+    exactly.
+    """
     torch.manual_seed(cfg.seed)
 
-    core = MechanisticODE.identifiable()           # frozen kinetics, learn residual
+    core = (core_factory or MechanisticODE.identifiable)()  # frozen kinetics, learn residual
     _zero_residual_output(core)                    # start exactly at pure physics
     model = GrayBoxUDE(core, cfg.residual_scale)
     meas = MeasurementModel(alpha=100.0, beta=20.0)
@@ -331,8 +341,11 @@ def _portable_state(model: GrayBoxUDE) -> Dict[str, Tensor]:
 # --------------------------------------------------------------------------- #
 #  Checkpoint save / load                                                     #
 # --------------------------------------------------------------------------- #
-def build_from_state(state: Dict, residual_scale: float) -> Tuple[GrayBoxUDE, MeasurementModel]:
-    core = MechanisticODE.identifiable()
+def build_from_state(state: Dict, residual_scale: float,
+                     core_factory=None) -> Tuple[GrayBoxUDE, MeasurementModel]:
+    """Rebuild (model, optics) from a saved state. `core_factory` must match the
+    architecture the state was saved from (see train() )."""
+    core = (core_factory or MechanisticODE.identifiable)()
     model = GrayBoxUDE(core, residual_scale)
     model.load_state_dict(state["model"], strict=False)   # covariate buffers set at inference
     meas = MeasurementModel()
