@@ -256,6 +256,7 @@ def write_metadata_json(
         "notes": [
             "Raw frames are saved as NumPy arrays from the Picamera2 raw stream.",
             "Exposure, analogue gain, and white balance are locked for optical calibration.",
+            "The prespecified hardware endpoint is the normalized raw optical mean over 895-905 s.",
         ],
     }
     path = run_dir / "metadata.json"
@@ -336,8 +337,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--duration-s",
         type=float,
-        default=900.0,
-        help="Recording duration in seconds. Default is 15 minutes.",
+        default=910.0,
+        help=(
+            "Recording duration in seconds. Default 910 s covers the complete "
+            "prespecified 895-905 s hardware endpoint window."
+        ),
     )
     parser.add_argument(
         "--fps",

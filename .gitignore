@@ -1,12 +1,18 @@
-.venv/
+# Environments, caches and IDE files
+.venv*/
+.idea/
+.vscode/
+.pytest_cache/
 __pycache__/
 *.pyc
-data/raw/
-.idea/
+.DS_Store
 
-# Regenerable binaries (produced by synthetic.py / train.py — do not version)
-checkpoints/*.pt
-data/synthetic/*.pt
-
-# Scratch backups of drifted checkpoints (see docs/STATUS_phase1.md)
-checkpoints/*.bak
+# Recordings and generated data
+data/*
+!data/synthetic/
+checkpoints/
+results/
+figures/
+logs/
+*.pt.tmp
+.worktrees/

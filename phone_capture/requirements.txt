@@ -1,0 +1,6 @@
+# Direct dependencies tested for the phone pilot on Python 3.12.
+# The browser interface and pilot analyzer do not require PyTorch.
+numpy==2.5.3
+pandas==3.0.6
+scipy==1.18.1
+opencv-python==5.0.0.93

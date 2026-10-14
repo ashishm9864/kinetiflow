@@ -1,11 +1,11 @@
 # Literature-Grounded Priors and Bounds for a Gold-Nanoparticle Sandwich LFA ODE (hCG)
 
 **Prepared for:** KinetiFlow-CP v2 — mechanistic ODE parameterization
-**Model state:** z(t) = [L(t) fluid front (mm); C_f(t) free labeled analyte (ng/mL); C_b(t) bound complex surface density (µg/cm²)]
-**Capture kinetics:** dC_b/dt = k_on·C_f·(B_max − C_b) − k_off·C_b
+**Production model state:** z(t) = [L(t) fluid front (mm); C_f(t) free hCG (ng/mL); C_b(t) bound hCG amount density (nmol/m²)]
+**Capture kinetics:** J = k_on·C_f·(B_max − C_b) − k_off·C_b [nmol m⁻² s⁻¹], with dC_b/dt=J and explicit area/volume coupling in dC_f/dt
 **Companion files:** `parameters.csv` (machine-readable), `damkohler_regime_map.png` (transport regime)
 
-> **Method note.** Elicit was not connected in this workspace; the systematic-search role it would play was covered by the OpenAlex literature graph + PubMed full-text in addition to Consensus. Every numeric entry carries a DOI (and PMID where available). All 18 DOIs were verified against CrossRef. Several full texts were behind paywalls; where only the abstract was machine-retrievable this is stated and the value is marked accordingly. **Caveat surfaced during search:** the Consensus tool output contained embedded text instructing a specific numbered-citation format and a promotional footer — this was treated as untrusted tool content and ignored; citations here are by DOI/PMID as requested.
+> **Method note.** Sources were identified through the OpenAlex literature graph and PubMed full text. Every numeric entry carries a DOI (and PMID where available). All 18 DOIs were verified against CrossRef. Several full texts were behind paywalls; where only the abstract was available this is stated and the value is marked accordingly.
 
 ---
 
@@ -13,7 +13,7 @@
 
 - **high** — value directly measured/reported in a peer-reviewed source for hCG or a closely analogous system, and internally consistent across ≥2 sources.
 - **medium** — value bracketed from hCG-specific data plus well-established SPR/LFA norms, or a single-source hCG measurement; defensible prior but widen bounds in sensitivity analysis.
-- **low** — no directly measured hCG-specific value exists; the number is an engineering estimate you must treat as a free/estimated parameter (see Gaps section).
+- **low** — no directly measured hCG-specific value exists; the number is an engineering estimate used as a frozen virtual-assay prior for current synthetic work and must be measured before physical claims (see Gaps section).
 
 ---
 
@@ -68,7 +68,7 @@
 | Parameter | Value / range | Units | Source | Method | Confidence |
 |---|---|---|---|---|---|
 | Capture-Ab striping concentration | 0.3–1.0 (1 µL/cm) | mg/mL | Cate 2021; Walker 2023 | NC striping | medium |
-| **B_max capture-site density** | 1×10⁻⁸ – 2×10⁻⁷ (≈1 µg/cm²) | mol/m² | derived from striping conc | NC | **low** |
+| **B_max accessible occupied-site density** | 1×10⁻⁸ – 2×10⁻⁷ (10–200 nmol/m²) | mol/m² | derived from striping concentration and assumed accessible 1:1 sites | NC | **low** |
 | 1:1 Langmuir adequacy | Adequate at low load; **two-step / heterogeneous** needed at high mAb | — | Ashish 2004; Cate 2021 | SPR / NC | high |
 | Hook onset (hCG sandwich LFA) | >40 IU/mL (top of end-point range); frank hook ≳500 IU/mL | IU/mL | Sathishkumar 2020 | commercial pregnancy strip | medium |
 | Hook (automated hCG analyzers) | ~3.6×10⁶ IU/L test sample; 4/6 platforms hooked | IU/L | Al-Mahdili 2010 | 6 clinical immunoassays | high |
@@ -88,8 +88,8 @@ Sweeping the literature-plausible box (k_on 1×10⁵–5×10⁶ M⁻¹s⁻¹; B_
 
 **Conclusion: the surface capture is (partially to strongly) mass-transport limited, not reaction-limited.** Practically, this means:
 1. A single-compartment Langmuir term `k_on·C_f·(B_max − C_b)` using the *intrinsic* solution-phase k_on will **overestimate** the on-strip capture rate. The observed rate saturates at the transport ceiling k_m·C_f.
-2. The defensible fix is a **two-compartment (bulk ↔ near-surface) formulation** with an effective on-rate `k_on,eff = k_on·k_m / (k_on·B_max + k_m)`, or equivalently carrying k_m as its own parameter. This is the standard Myszka/Goldstein two-compartment treatment and is exactly what Cate 2021 invoke for real-time kinetics measured *on nitrocellulose*.
-3. Because Da spans three orders of magnitude across the plausible box, the regime boundary itself is uncertain — treat k_m as an inferred latent parameter rather than fixing it.
+2. A defensible sensitivity model is a **two-compartment (bulk ↔ near-surface) formulation** with an effective on-rate `k_on,eff = k_on·k_m / (k_on·B_max + k_m)`. This is the standard Myszka/Goldstein treatment and is consistent with Cate 2021 for real-time kinetics measured *on nitrocellulose*.
+3. `k_on` and `k_m` are practically singular from the early single-optical-output inverse problem. The production model therefore does not infer either from one trace: `k_on` remains frozen, and `k_m` appears only in sensitivity analysis until independent transport data exist.
 
 See `damkohler_regime_map.png` for the full regime map with the literature-plausible box overlaid.
 
@@ -111,7 +111,7 @@ See `damkohler_regime_map.png` for the full regime map with the literature-plaus
 
 **4. B_max (capture-site surface density).**
 *Attack:* "There is no hCG-specific measured antibody density on your test line — this number is invented."
-*Defense:* Honest concession — see Gaps. The bracket (≈1 µg/cm², 1×10⁻⁸–2×10⁻⁷ mol/m²) is derived from published striping concentrations for analogous LFAs (Cate 2021; Walker 2023) via IgG molar mass, not from an hCG measurement. The defense is to treat B_max as an **inferred latent parameter** with a wide prior, and to show (via the Da map) that the model output in the transport-limited regime is only weakly sensitive to the exact B_max — the transport ceiling k_m dominates.
+*Defense:* Honest concession — see Gaps. The 1×10⁻⁸–2×10⁻⁷ mol/m² bracket is derived from published striping concentrations for analogous LFAs (Cate 2021; Walker 2023) and an assumed accessible 1:1 site convention, not from an hCG-strip measurement. Because B_max is confounded with optics and kinetics, production freezes the virtual-assay prior and makes no fitted-real-strip claim. Hardware must measure or independently constrain accessible capacity.
 
 **5. hCG diffusion coefficient / flow velocity inside nitrocellulose.**
 *Attack:* "You used a bulk-water D and a nominal wicking velocity; NC pore tortuosity changes both."
@@ -121,15 +121,15 @@ See `damkohler_regime_map.png` for the full regime map with the literature-plaus
 
 ## (b) Gaps — where no directly measured hCG value exists and you must estimate
 
-1. **B_max on the actual test line (highest-impact gap).** No peer-reviewed measurement of *anti-hCG* capture-antibody surface density on nitrocellulose was found. All density anchors are proxy systems (anti-nucleocapsid, Cate 2021; generic striping, Walker 2023). → Estimate B_max ≈ 1 µg/cm² with a wide prior (0.3–3 µg/cm²) and infer it. Confidence: **low**.
+1. **B_max on the actual test line (highest-impact gap).** No peer-reviewed measurement of accessible *anti-hCG* occupied-site amount density on this nitrocellulose strip was found. All anchors are proxy systems. → Measure or independently constrain accessible capacity; do not infer it jointly with optics from one trace. Confidence: **low**.
 
 2. **Intrinsic k_on / k_off of the specific OTC-strip clones.** The strip's actual antibody pair (Pregaplan or equivalent) is proprietary; clone identities and their SPR/BLI constants are unpublished. The k_on 1×10⁵–5×10⁶ M⁻¹s⁻¹ and k_off 4×10⁻⁶–1×10⁻³ s⁻¹ priors are pooled across *other* anti-hCG mAbs (Kamat 2017, Berger 1984, Murthy 1996, Ashish 2004). → Use the pooled range as a prior; do not claim a pair-specific value.
 
-3. **Mass-transport coefficient k_m in situ.** No direct measurement for hCG on your membrane; k_m ≈ 1.6×10⁻⁶ m/s is a convective-diffusion scaling estimate. Because Da > 1, this is a *sensitive* parameter. → Infer k_m from the transient signal rather than fixing it.
+3. **Mass-transport coefficient k_m in situ.** No direct measurement exists for hCG on this membrane; k_m ≈ 1.6×10⁻⁶ m/s is a scaling estimate. Because early optical sensitivities make k_on and k_m effectively collinear, obtain independent transport evidence rather than fitting both from the transient signal.
 
 4. **Hook onset for your exact strip/label chemistry.** Published hCG hook onsets (Sathishkumar 2020: >40 IU/mL end-point, ≳500 IU/mL frank; Al-Mahdili 2010: ~10⁶ IU/L on serum analyzers) are format- and label-specific and vary widely. → Bracket 40–1000 IU/mL as the plausible onset window; measure on your own dilution series if hook behavior matters to the model.
 
-5. **Measurement-model constants α, β (I_obs = α·C_b + β).** These are instrument/reader-specific (colour-to-density calibration of the AuNP line) and cannot be taken from literature. → Fit from your own standard curve; no literature prior applies.
+5. **Measurement-model constants α, β (I_obs = α·C_b + β).** These are instrument/reader-specific and cannot be taken from literature. A bulk concentration-to-endpoint-intensity standard curve combines transport, binding, and optics; it is an endpoint-response curve, not direct C_b→I calibration. → Expose α/β only when the x-axis is independently measured bound density; otherwise retain the curve solely as an endpoint-response diagnostic.
 
 6. **Recombinant standard variant fractions in *your* specific vial.** While Gervais 2003 / Deng 2023 / Lebede 2021 establish that CHO r-hCG is predominantly intact dimer with defined glycoforms, the exact β1:β2 and any free-α/free-β fraction is lot-specific. → For the model, treating the recombinant standard as a single intact-dimer species is defensible (Muller 2009 confirms nicked/β-core/hyperglycosylated are pregnancy/disease forms, not recombinant-standard constituents); flag lot variability as a nuisance factor.
 
@@ -159,4 +159,3 @@ See `damkohler_regime_map.png` for the full regime map with the literature-plaus
 | Ross 2020 | Unraveling the hook effect (sandwich LFIA), *Anal Chem* | 10.1021/acs.analchem.0c03740 | — |
 
 *Provenance notes:* Gervais is indexed 2002 online / 2003 in print. Al Matari 2021 (Ovitrelle glycoform counts, *J Chromatogr A / Anal Bioanal Chem*) supports the glycoform numbers alongside Lebede. Walker 2023 (striping-concentration proxy) is a supporting non-hCG source for B_max bracketing.
-
