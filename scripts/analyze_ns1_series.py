@@ -62,6 +62,7 @@ HUMAN_CALLS = ("neg", "faint", "pos", "invalid")
 HUMAN_POSITIVE = ("faint", "pos")       # any visible test line counts as positive
 HOOK_ALPHA = 0.05
 BLANK_FP_NOMINAL = 0.05       # false-call rate the LoB is designed to allow on blanks
+H2_SECONDARY_K = 3.0           # secondary H2: reader threshold at blank mean + 3 SD (not in the Holm family)
 FAMILY_ALPHA = 0.05            # Holm across the confirmatory tests H1, H2, H4
 N_BOOT = 1000
 SEED = 20261102
@@ -213,8 +214,14 @@ def detect_front(t: np.ndarray, s: np.ndarray) -> dict:
     """Half-maximum rise of the conjugate-front peak on the test-line contrast.
 
     Baseline: median contrast over the first FRONT_BASELINE_S after the mark.
-    The front time is the first upward crossing of baseline + amplitude/2 before
-    the peak, linearly interpolated. No front means the flow check fails.
+    The peak is the FIRST local maximum within FRONT_SEARCH_S that lies at least
+    FRONT_MIN_AMPLITUDE_DN above baseline, not the highest point: at high NS1 the
+    bound signal can climb above the conjugate peak within the search window.
+    A local maximum is at least its left neighbour and higher than its right one
+    (so a flat top counts once, at its last frame); neighbours may lie outside
+    the window. The front time is the first upward crossing of
+    baseline + amplitude/2 before that peak, linearly interpolated. No such peak
+    means the flow check fails.
     """
     t, s = np.asarray(t, float), np.asarray(s, float)
     base = (t >= 0) & (t <= FRONT_BASELINE_S)
@@ -222,11 +229,16 @@ def detect_front(t: np.ndarray, s: np.ndarray) -> dict:
         return {"ok": False, "reason": "too few usable frames before the front"}
     baseline = float(np.median(s[base]))
     idx = np.flatnonzero((t >= 0) & (t <= FRONT_SEARCH_S))
-    j = int(idx[np.argmax(s[idx])])
-    amplitude = float(s[j] - baseline)
-    if amplitude < FRONT_MIN_AMPLITUDE_DN:
+    inner = idx[(idx > 0) & (idx < len(s) - 1)]
+    peaks = inner[(s[inner] >= s[inner - 1]) & (s[inner] > s[inner + 1])
+                  & (s[inner] - baseline >= FRONT_MIN_AMPLITUDE_DN)]
+    if not peaks.size:
+        highest = float(s[idx].max() - baseline)
         return {"ok": False, "reason": f"no conjugate front within {FRONT_SEARCH_S:.0f} s "
-                                       f"(peak {amplitude:.1f} DN above baseline)"}
+                                       f"(highest point {highest:.1f} DN above baseline, no peak "
+                                       f"of {FRONT_MIN_AMPLITUDE_DN:.0f} DN)"}
+    j = int(peaks[0])
+    amplitude = float(s[j] - baseline)
     half = baseline + 0.5 * amplitude
     k = j
     while k > idx[0] and s[k - 1] >= half:
@@ -295,6 +307,52 @@ def limit_of_blank(values: Sequence[float]) -> float:
     if len(values) < 3:
         raise ValueError("At least three usable blank cassettes are needed for a limit of blank")
     return float(values.mean() + Z95 * values.std(ddof=1))
+
+
+def blank_mean_k_sd(values: Sequence[float], k: float = H2_SECONDARY_K) -> float:
+    """Secondary H2 threshold: blank mean + k SD (k = 3)."""
+    values = np.asarray(values, float)
+    values = values[np.isfinite(values)]
+    if len(values) < 3:
+        raise ValueError("At least three usable blank cassettes are needed for a blank mean + 3 SD threshold")
+    return float(values.mean() + k * values.std(ddof=1))
+
+
+def reader_calls(included: pd.DataFrame, blanks: pd.DataFrame, threshold) -> pd.Series:
+    """Reader call per included cassette: endpoint above threshold(blank endpoints).
+    A blank is judged against a threshold computed without it (None if fewer than
+    three other blanks remain), so a blank never sets its own threshold."""
+    everyone = threshold(blanks.endpoint_dn)
+    calls = {}
+    for index, row in included.iterrows():
+        if row.known_level == 0:
+            others = blanks.endpoint_dn.drop(index)
+            calls[index] = bool(row.endpoint_dn > threshold(others)) if len(others) >= 3 else None
+        else:
+            calls[index] = bool(row.endpoint_dn > everyone)
+    return pd.Series(calls, dtype=object)
+
+
+def blank_false_calls(blanks: pd.DataFrame, reads: pd.DataFrame | None, human_tables: Mapping[int, dict]) -> list[dict]:
+    """False calls on the included blank cassettes: the reader under both thresholds,
+    then the humans (majority and each reader) at each read time, on the same blanks."""
+    def row(caller, basis, calls):
+        calls = [bool(v) for v in calls if v is not None and pd.notna(v)]
+        return {"caller": caller, "basis": basis, "false_calls": int(sum(calls)), "n_blanks": len(calls)}
+
+    rows = [row("reader", "limit of blank, leave-one-out", blanks.reader_positive),
+            row("reader", f"blank mean + {H2_SECONDARY_K:g} SD, leave-one-out", blanks.reader_positive_3sd)]
+    ids = list(blanks.run_id)
+    for minute, label in ((HUMAN_SECONDARY_READ_MIN, "15:30 read"), (HUMAN_PRIMARY_READ_MIN, "19:30 read")):
+        table = human_tables[minute]
+        rows.append(row("human majority", label,
+                        [table[rid]["majority_positive"] for rid in ids if rid in table and not table[rid]["invalid"]]))
+        if reads is None:
+            continue
+        subset = reads.loc[(reads.read_time_min == minute) & reads.run_id.isin(ids) & (reads.call != "invalid")]
+        for reader in sorted(reads.reader_id.unique()):
+            rows.append(row(f"human {reader}", label, subset.loc[subset.reader_id == reader, "call"].isin(HUMAN_POSITIVE)))
+    return rows
 
 
 def pooled_sd(groups: Sequence[np.ndarray]) -> float:
@@ -604,14 +662,9 @@ def analyze_series(manifest: pd.DataFrame, reads: pd.DataFrame | None, *, inclus
     hook = hook_test(level_values, lod_dn)
     hook_levels = hook["hook_levels"]
 
-    reader_positive = {}
-    for index, row in inc.iterrows():
-        if row.known_level == 0:   # leave-one-out LoB so a blank never sets its own threshold
-            others = blanks.endpoint_dn.drop(index)
-            reader_positive[index] = bool(row.endpoint_dn > limit_of_blank(others)) if len(others) >= 3 else None
-        else:
-            reader_positive[index] = bool(row.endpoint_dn > lob)
-    inc["reader_positive"] = pd.Series(reader_positive, dtype=object)
+    inc["reader_positive"] = reader_calls(inc, blanks, limit_of_blank)            # primary
+    inc["reader_positive_3sd"] = reader_calls(inc, blanks, blank_mean_k_sd)       # secondary H2
+    blanks = inc.loc[inc.known_level == 0]
 
     level_rows = []
     for level, group in inc.groupby("known_level"):
@@ -664,6 +717,15 @@ def analyze_series(manifest: pd.DataFrame, reads: pd.DataFrame | None, *, inclus
                      "H4_hook": hook["p_one_sided"]})
     h2_supported = bool(adjusted["H2_mcnemar"] is not None and adjusted["H2_mcnemar"] < FAMILY_ALPHA
                         and mc_primary["reader_only"] > mc_primary["human_only"] and blank_fp_ok)
+    # Secondary H2 (outside the Holm family; cannot support H2 by itself)
+    mc_3sd = mcnemar_exact(paired.reader_positive_3sd.astype(bool), paired.h20_majority.astype(bool))
+    h2_secondary = {"threshold": f"blank mean + {H2_SECONDARY_K:g} SD",
+                    "threshold_dn": blank_mean_k_sd(blanks.endpoint_dn),
+                    "mcnemar_20min_majority": {**{k: v for k, v in mc_3sd.items() if k != "p_two_sided"},
+                                               "p_unadjusted": mc_3sd["p_two_sided"]},
+                    "in_holm_family": False}
+    false_calls_on_blanks = blank_false_calls(blanks, reads, {HUMAN_PRIMARY_READ_MIN: h20,
+                                                              HUMAN_SECONDARY_READ_MIN: h15})
 
     blank_ids = [rid for rid in blanks.run_id if rid in curves]
     blank_curves = np.array([curves[rid] for rid in blank_ids]) if blank_ids else np.empty((0, len(GRID_S)))
@@ -725,7 +787,8 @@ def analyze_series(manifest: pd.DataFrame, reads: pd.DataFrame | None, *, inclus
             if row.run_id in curves and tau + WINDOW_HALF_S <= policy["endpoint_s"] - row.t_front_s
             else math.nan for row in inc.itertuples()]
 
-    runs = runs.merge(inc[["run_id", "reader_positive", "call_s_after_front", "call_s_after_application",
+    runs = runs.merge(inc[["run_id", "reader_positive", "reader_positive_3sd", "call_s_after_front",
+                           "call_s_after_application",
                            *kinetic_columns.values(), *[f"early_{int(t)}s_dn" for t in FORECAST_TAUS_S]]],
                       on="run_id", how="left")
     results = {
@@ -745,7 +808,9 @@ def analyze_series(manifest: pd.DataFrame, reads: pd.DataFrame | None, *, inclus
                              "p_holm": adjusted["H1_spearman"]},
         "H2_reader_vs_human": {"primary_20min_majority": {**mc_primary, "p_holm": adjusted["H2_mcnemar"]},
                                "secondary_20min_any_reader": mc_any, "secondary_15min_majority": mc_15,
-                               "blank_false_positives": blank_fp, "supported": h2_supported},
+                               "blank_false_positives": blank_fp, "supported": h2_supported,
+                               "secondary_blank_mean_3sd": h2_secondary,
+                               "false_calls_on_blanks": false_calls_on_blanks},
         "human_agreement_20min": human_agreement(reads, HUMAN_PRIMARY_READ_MIN, list(inc.run_id)),
         "H3_time_to_call": {"by_level": call_rows, "blanks_called_loo": int(inc.loc[inc.known_level == 0,
                             "call_s_after_front"].notna().sum()),
@@ -824,8 +889,19 @@ def write_report(results: dict, levels: pd.DataFrame, path: Path) -> None:
               f"- Kinetic fraction at {r['kinetic_fraction']['tau_s_after_front']:.0f} s vs level: Spearman "
               f"{_fmt(r['kinetic_fraction']['spearman_vs_level'])}; hook AUROC "
               f"{_fmt(r['kinetic_fraction']['hook_auroc'])} (exploratory)",
-              f"- Stage-2 levels by the pre-registered rule: {r['stage2_levels']}", "",
-              "## Time to call (reader, early)", "",
+              f"- Stage-2 levels by the pre-registered rule: {r['stage2_levels']}", ""]
+    secondary = h2["secondary_blank_mean_3sd"]
+    mc3 = secondary["mcnemar_20min_majority"]
+    lines += ["## H2 secondary: reader threshold at blank mean + 3 SD (outside the Holm family)", "",
+              f"Threshold {_fmt(secondary['threshold_dn'])} DN (limit of blank {_fmt(r['limit_of_blank_dn'])} DN). "
+              f"McNemar vs the 20-min human majority: reader-only {mc3['reader_only']}, human-only "
+              f"{mc3['human_only']}, unadjusted p = {_fmt(mc3['p_unadjusted'], 4)}. This analysis cannot "
+              "support H2 by itself; the limit-of-blank analysis is primary.", "",
+              "### False calls on blank cassettes", "",
+              "| caller | threshold or read | false calls / blanks |", "|---|---|---:|"]
+    lines += [f"| {row['caller']} | {row['basis']} | {row['false_calls']}/{row['n_blanks']} |"
+              for row in h2["false_calls_on_blanks"]]
+    lines += ["", "## Time to call (reader, early)", "",
               "| NS1 (ng/mL) | called / n | median (min after application) | < 5 min | < 10 min |",
               "|---:|---:|---:|---:|---:|"]
     for row in r["H3_time_to_call"]["by_level"]:

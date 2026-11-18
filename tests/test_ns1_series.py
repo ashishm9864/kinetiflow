@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import subprocess
 import sys
 from pathlib import Path
 
@@ -132,6 +133,36 @@ def test_front_detection_recovers_known_arrival():
     assert front["t_front_s"] == pytest.approx(t_front, abs=1.0)
 
 
+def test_front_locks_onto_the_conjugate_peak_when_bound_signal_ends_higher():
+    """High NS1: the bound test line overtakes the conjugate peak within 300 s.
+    The front must come from the first qualifying peak, not the highest point."""
+    rng = np.random.default_rng(3)
+    t, t_front = np.arange(-5.0, 916.0, 1.0), 27.3
+    tau = t - t_front
+    pos = np.clip(tau, 0, None)
+    s = (40.0 * np.exp(-((tau - 2.0) / 2.5) ** 2)                      # conjugate front, 40 DN
+         - 15.0 * (1 - np.exp(-pos / 3.0)) * np.exp(-pos / 40.0)        # undershoot as in the blanks
+         + 120.0 * (1 - np.exp(-pos / 60.0))                            # fast binding to 120 DN
+         + rng.normal(0, 0.1, len(t)))
+    window = (t >= 0) & (t <= ns1.FRONT_SEARCH_S)
+    near_front = window & (np.abs(tau - 2.0) <= 5.0)
+    assert s[window].max() > s[near_front].max() + 50.0                # the scenario: bound signal ends higher
+    front = ns1.detect_front(t, s)
+    assert front["ok"]
+    assert front["t_peak_s"] == pytest.approx(t_front + 2.0, abs=1.5)
+    assert front["t_front_s"] == pytest.approx(t_front, abs=1.0)
+    assert front["peak_dn"] < s[window].max() - 50.0
+
+
+def test_front_ignores_local_maxima_below_the_amplitude_threshold():
+    t = np.arange(-5.0, 400.0, 1.0)
+    s = np.zeros_like(t)
+    s[(t >= 10) & (t <= 12)] = [3.0, 6.0, 3.0]                         # 6 DN wiggle: not a front
+    s += 50.0 * np.exp(-((t - 42.0) / 2.5) ** 2)
+    front = ns1.detect_front(t, s)
+    assert front["ok"] and front["t_peak_s"] == 42.0
+
+
 def test_flow_check_fails_without_a_front():
     rng = np.random.default_rng(1)
     trace, _ = synthetic_trace(100.0, rng, flow=False)
@@ -227,6 +258,37 @@ def test_reader_beats_simulated_humans_without_extra_blank_false_positives(study
     assert h2["blank_false_positives"]["reader_binomial_p_vs_5pct"] >= 0.05
 
 
+def test_blank_mean_3sd_threshold_formula():
+    assert ns1.blank_mean_k_sd([1.0, 2.0, 3.0]) == pytest.approx(2.0 + 3.0 * 1.0)
+    with pytest.raises(ValueError):
+        ns1.blank_mean_k_sd([1.0, 2.0])
+
+
+def test_h2_secondary_3sd_is_reported_beside_human_blank_false_calls(study):
+    root, _, reads_path, analysis = study
+    r, runs = analysis["results"], analysis["runs"]
+    h2 = r["H2_reader_vs_human"]
+    secondary = h2["secondary_blank_mean_3sd"]
+    assert secondary["in_holm_family"] is False and "p_unadjusted" in secondary["mcnemar_20min_majority"]
+    assert secondary["threshold_dn"] > r["limit_of_blank_dn"]
+    included = runs.loc[runs.included]
+    blanks = included.loc[included.known_level == 0]
+    assert secondary["threshold_dn"] == pytest.approx(blanks.endpoint_dn.mean() + 3 * blanks.endpoint_dn.std(ddof=1))
+    positives = included.loc[included.known_level > 0]
+    # the stricter threshold can only remove reader calls, never add them
+    assert not (positives.reader_positive_3sd.astype(bool) & ~positives.reader_positive.astype(bool)).any()
+    table = {(row["caller"], row["basis"]): (row["false_calls"], row["n_blanks"]) for row in h2["false_calls_on_blanks"]}
+    assert table[("reader", "limit of blank, leave-one-out")] == tuple(h2["blank_false_positives"]["reader_loo"])
+    assert table[("human majority", "19:30 read")] == tuple(h2["blank_false_positives"]["human_majority"])
+    reads = ns1.read_human_reads(reads_path)
+    for reader in ("R1", "R2", "R3"):
+        for minute, label in ((15, "15:30 read"), (20, "19:30 read")):
+            mine = reads.loc[(reads.reader_id == reader) & (reads.read_time_min == minute)
+                             & reads.run_id.isin(blanks.run_id)]
+            assert table[(f"human {reader}", label)] == (int(mine.call.isin(ns1.HUMAN_POSITIVE).sum()), len(mine))
+    assert len(table) == 2 + 2 * (1 + 3)
+
+
 def test_tampered_trace_is_excluded(tmp_path):
     manifest_path, reads_path = build_study(tmp_path, blocks=1, blanks=4, levels=(10, 100, 1000, 10000))
     target = tmp_path / "B1-05" / "trace.csv"
@@ -265,6 +327,7 @@ def test_command_line_writes_auditable_outputs(study, tmp_path):
     assert results["inputs"]["manifest_sha256"] == ns1.digest(manifest_path)
     for name in ("report.md", "runs.csv", "levels.csv", "figures/dose_response.png", "figures/detection.png"):
         assert (out / name).is_file()
+    assert "blank mean + 3 SD" in (out / "report.md").read_text()
     with pytest.raises(SystemExit):     # never overwrite an earlier analysis
         ns1.main([str(manifest_path), str(reads_path), "--output-dir", str(out)])
 
@@ -294,3 +357,74 @@ def test_dilution_plan_volumes_are_pipettable_and_conserve_mass():
     assert sheet_mod.antigen_per_session_ug(plan, 1e6) < 15.0
     with pytest.raises(ValueError, match="working stock"):
         sheet_mod.dilution_plan(LEVELS, {}, stock_ng_per_ml=1e8)
+
+
+# ------------------------------------------------------- run sheet blinding
+TYPED_SEED = 918_273_645_546_372_819_201_337    # >= 2**64, distinctive in any file
+
+
+def _committed_outputs(out_dir):
+    """Every output except the *_operator_only.* files, which git must ignore."""
+    return [path for path in sorted(Path(out_dir).iterdir()) if "_operator_only." not in path.name]
+
+
+def _seed_spellings(seed):
+    return {str(seed), f"{seed:x}", f"{seed:X}", f"{seed:,}", f"{seed:_}"}
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_seed_never_appears_in_a_committed_output(tmp_path, capsys, typed):
+    stage1, stage2 = tmp_path / "runsheet_stage1", tmp_path / "runsheet_stage2"
+    seed_args = ["--seed", str(TYPED_SEED)] if typed else []
+    assert sheet_mod.main([*seed_args, "--stock-ng-per-ml", "1000000", "--out-dir", str(stage1)]) == 0
+    assert sheet_mod.main(["--stock-ng-per-ml", "1000000", "--levels", "3", "10", "30",
+                           "--reps-per-session", "3", "--sessions", "1", "--block-prefix", "S",
+                           "--exclude-codes-from", str(stage1 / sheet_mod.KEY_FILE),
+                           "--out-dir", str(stage2)]) == 0
+    printed = capsys.readouterr()
+    for out_dir in (stage1, stage2):
+        seed = json.loads((out_dir / sheet_mod.SEED_FILE).read_text())["seed"]
+        if typed and out_dir == stage1:
+            assert seed == TYPED_SEED
+        committed = _committed_outputs(out_dir)
+        assert {sheet_mod.STAMP_FILE, "reader_sheet_R1.md", "human_reads_template.csv"} <= {p.name for p in committed}
+        for path in committed:
+            text = path.read_text()
+            for spelling in _seed_spellings(seed):
+                assert spelling not in text, f"seed found in {path.name}"
+        assert "seed=" not in (out_dir / sheet_mod.STAMP_FILE).read_text()
+        for spelling in _seed_spellings(seed):
+            assert spelling not in printed.out + printed.err
+        # the files that do hold the seed or the key are ones git ignores
+        for name in (sheet_mod.SEED_FILE, sheet_mod.KEY_FILE, "manifest_template.csv"):
+            repo_path = f"data/ns1/{out_dir.name}/{name}"
+            assert subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", repo_path]).returncode == 0, \
+                f"{repo_path} is not ignored by git"
+
+
+def test_small_typed_seeds_are_refused(tmp_path):
+    with pytest.raises(SystemExit):
+        sheet_mod.main(["--seed", "20261102", "--stock-ng-per-ml", "1000000", "--out-dir", str(tmp_path / "x")])
+    assert not (tmp_path / "x").exists()
+
+
+def test_reveal_needs_committed_data_then_verifies_from_the_revealed_files(tmp_path):
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    runsheet = tmp_path / "runsheet_stage1"
+    assert sheet_mod.main(["--stock-ng-per-ml", "1000000", "--out-dir", str(runsheet)]) == 0
+    manifest, dest = tmp_path / "manifest.csv", tmp_path / "ns1_key" / "stage1"
+    manifest.write_text("summary_json,sha256\n")
+    reveal_args = ["--reveal", str(runsheet), "--data-manifest", str(manifest), "--dest", str(dest)]
+    assert sheet_mod.main(reveal_args) == 1 and not dest.exists()        # nothing committed yet
+    subprocess.run([*git, "add", "manifest.csv", f"runsheet_stage1/{sheet_mod.STAMP_FILE}"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "lock"], check=True)
+    assert sheet_mod.verify(runsheet) == []
+    assert sheet_mod.main(reveal_args) == 0
+    assert (dest / "KEY_revealed.csv").read_bytes() == (runsheet / sheet_mod.KEY_FILE).read_bytes()
+    assert sheet_mod.verify(runsheet, dest) == []
+    # a key edited after the fact no longer matches the seed
+    key = pd.read_csv(dest / "KEY_revealed.csv")
+    key.loc[0, "known_level"] = key.known_level.max() + 1.0
+    key.to_csv(dest / "KEY_revealed.csv", index=False)
+    assert any("KEY" in problem for problem in sheet_mod.verify(runsheet, dest))

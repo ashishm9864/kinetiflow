@@ -1,3 +1,6 @@
+> **SUPERSEDED: v1 (hCG) source; see [PRIORS_PROVENANCE.md](PRIORS_PROVENANCE.md).**
+> This report is the source of the frozen priors in Table 2 of the IRIS 2026 paper, and it is kept unchanged below this note. The NS1 model (v2) takes its binding constants and molar mass from NS1 sources, and its flow constant from our own cassettes, as listed in `PRIORS_PROVENANCE.md`. Where this report says "v2", it means the model called v1 there.
+
 # Literature-Grounded Priors and Bounds for a Gold-Nanoparticle Sandwich LFA ODE (hCG)
 
 **Prepared for:** KinetiFlow-CP v2 — mechanistic ODE parameterization

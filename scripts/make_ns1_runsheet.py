@@ -4,25 +4,56 @@
 Protocol: docs/PREREG_NS1_v1.md. Generate the sheets, commit RANDOMISATION.txt
 with the pre-registration, and only then start the first session.
 
-    python scripts/make_ns1_runsheet.py --seed 20261102 --stock-ng-per-ml 1000000 \
+    python scripts/make_ns1_runsheet.py --stock-ng-per-ml 1000000 \
         --out-dir data/ns1/runsheet_stage1
 
     # stage 2 (levels from analyze_ns1_series.py --stage2-only)
-    python scripts/make_ns1_runsheet.py --seed 20261115 --stock-ng-per-ml 1000000 \
+    python scripts/make_ns1_runsheet.py --stock-ng-per-ml 1000000 \
         --levels 3 10 30 --reps-per-session 3 --sessions 1 --block-prefix S \
         --exclude-codes-from data/ns1/runsheet_stage1/KEY_operator_only.csv \
         --out-dir data/ns1/runsheet_stage2
 
+Leave out --seed: the script then draws a 128-bit seed that nobody can guess.
+A typed seed (a date, a short number) can be found by trying candidates until
+the cassette codes on a reader sheet match, which gives away the key.
+
+The seed goes only into SEED_operator_only.json. RANDOMISATION.txt holds the
+settings and SHA-256 fingerprints, never the seed. It fingerprints the seed file,
+which pins down the key, but not the key itself: the stage-2 key has only
+369,600 possible orders, so its fingerprint could be matched by trial.
+
 Who may see what:
-  KEY_operator_only.csv, manifest_template.csv, dilution_plan.*  -> the person preparing samples
-  reader_sheet_<R>.md, human_reads_template.csv                   -> human readers (codes only)
+  SEED_operator_only.json, KEY_operator_only.csv,
+  manifest_template.csv, dilution_plan.*        -> the person preparing samples only
+  reader_sheet_<R>.md, human_reads_template.csv -> human readers (codes only)
+  RANDOMISATION.txt                             -> everyone; commit it before the first session
   The teammate who marks ROIs works from code-named videos only.
+Git ignores *_operator_only.* and manifest_template.csv under data/ns1/.
+
+Reveal, after data collection (pre-registration Section 6):
+  1. Commit the data manifest that lists every trace and summary with its SHA-256.
+  2. For each stage:
+       python scripts/make_ns1_runsheet.py --reveal data/ns1/runsheet_stage1 \
+           --data-manifest data/ns1/manifest.csv --dest data/ns1_key/stage1
+     This refuses to run unless the data manifest and RANDOMISATION.txt are committed
+     and unchanged. It checks the seed file against its fingerprint, regenerates every
+     file from the seed and compares them with the originals, and only then copies the
+     seed and key to SEED_revealed.json and KEY_revealed.csv in --dest.
+  3. Commit --dest. Anyone can then check the reveal:
+       python scripts/make_ns1_runsheet.py --verify data/ns1/runsheet_stage1 \
+           --revealed data/ns1_key/stage1
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import math
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -34,6 +65,9 @@ DEFAULT_LEVELS = (1, 3, 10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000, 50_000)
 LETTERS = "ACDEFHJKLMNPRTUVWXY"     # no I, O, Q, S, Z, B, G
 DIGITS = "23456789"                 # no 0 or 1
 MIN_PIPETTE_UL = 2.0
+MIN_TYPED_SEED = 2 ** 64            # smaller typed seeds can be found by trial from the reader sheets
+SEED_FILE, KEY_FILE, STAMP_FILE = "SEED_operator_only.json", "KEY_operator_only.csv", "RANDOMISATION.txt"
+REVEALED_NAMES = {SEED_FILE: "SEED_revealed.json", KEY_FILE: "KEY_revealed.csv"}
 
 
 def make_codes(n: int, rng: np.random.Generator, exclude: Sequence[str] = ()) -> list[str]:
@@ -117,11 +151,25 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def write_outputs(sheet: pd.DataFrame, plan: pd.DataFrame, out_dir: Path, *, seed: int, readers: Sequence[str],
-                  stock_ng_per_ml: float, settings: str) -> list[Path]:
+def generate(seed: int, params: Mapping, exclude_codes: Sequence[str] = ()) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Run sheet and dilution plan from a seed and the settings in `params`."""
+    sheet = build_runsheet(seed, sessions=params["sessions"], levels=params["levels"],
+                           reps_per_session=params["reps_per_session"],
+                           blanks_per_session=params["blanks_per_session"],
+                           block_prefix=params["block_prefix"], exclude_codes=exclude_codes)
+    per_level = {float(level): params["reps_per_session"] for level in params["levels"]}
+    plan = dilution_plan(params["chain_levels"], per_level, stock_ng_per_ml=params["stock_ng_per_ml"],
+                         sample_ul=params["sample_ul"])
+    return sheet, plan
+
+
+def write_outputs(sheet: pd.DataFrame, plan: pd.DataFrame, out_dir: Path, *, seed: int, params: Mapping,
+                  exclude_codes: Sequence[str] = ()) -> list[Path]:
+    """Write every file. The seed goes into SEED_operator_only.json and nowhere else."""
+    readers, stock_ng_per_ml = params["readers"], params["stock_ng_per_ml"]
     out_dir.mkdir(parents=True, exist_ok=False)
     written = []
-    key = out_dir / "KEY_operator_only.csv"
+    key = out_dir / KEY_FILE
     sheet.to_csv(key, index=False)
     written.append(key)
     manifest = out_dir / "manifest_template.csv"
@@ -157,19 +205,104 @@ def write_outputs(sheet: pd.DataFrame, plan: pd.DataFrame, out_dir: Path, *, see
               f"{row.final_ul:g} | {row.cassettes_this_session} |" for row in plan.itertuples()]
     plan_md.write_text("\n".join(lines) + "\n")
     written += [plan_csv, plan_md]
-    stamp = out_dir / "RANDOMISATION.txt"
-    stamp.write_text("\n".join([f"seed: {seed}", f"settings: {settings}", "sha256:"]
-                               + [f"  {path.name}  {_sha(path)}" for path in written]) + "\n")
+    seed_file = out_dir / SEED_FILE
+    seed_file.write_text(json.dumps({"seed": int(seed), "params": dict(params),
+                                     "exclude_codes": list(exclude_codes)}, indent=1, sort_keys=True) + "\n")
+    written.append(seed_file)
+    # Public record: no seed, and no fingerprint of the key or manifest (see the module docstring).
+    public = [path for path in written if path.name not in {KEY_FILE, manifest.name, SEED_FILE}]
+    settings = " ".join(f"{k}={v}" for k, v in sorted(params.items())) + f" excluded_codes={len(exclude_codes)}"
+    stamp = out_dir / STAMP_FILE
+    stamp.write_text("\n".join(
+        ["NS1 run sheet: public randomisation record. It holds no seed and no key.",
+         f"settings: {settings}", "sha256 of the files that may be committed now:"]
+        + [f"  {path.name}  {_sha(path)}" for path in public]
+        + ["sha256 of the operator-only seed file (it fixes the key; revealed after data collection):",
+           f"  {SEED_FILE}  {_sha(seed_file)}"]) + "\n")
     written.append(stamp)
     return written
 
 
+# ------------------------------------------------------------ verify and reveal
+def read_fingerprints(stamp: Path) -> dict[str, str]:
+    return dict(line.split() for line in Path(stamp).read_text().splitlines() if line.startswith("  "))
+
+
+def verify(runsheet_dir: Path, revealed_dir: Path | None = None) -> list[str]:
+    """Problems found when the seed file is checked against RANDOMISATION.txt and every
+    file is regenerated from it and compared with the files present. Empty = verified.
+
+    The seed and key come from the operator-only files in `runsheet_dir`, or from the
+    revealed copies in `revealed_dir` once they are committed."""
+    runsheet_dir = Path(runsheet_dir)
+    stamp = runsheet_dir / STAMP_FILE
+
+    def source(name: str) -> Path:
+        return Path(revealed_dir) / REVEALED_NAMES[name] if revealed_dir else runsheet_dir / name
+
+    if not stamp.is_file():
+        return [f"{stamp} is missing"]
+    seed_path = source(SEED_FILE)
+    if not seed_path.is_file():
+        return [f"{seed_path} is missing"]
+    problems = []
+    if _sha(seed_path) != read_fingerprints(stamp).get(SEED_FILE):
+        problems.append(f"{seed_path.name} does not match the fingerprint in {STAMP_FILE}")
+    record = json.loads(seed_path.read_text())
+    with tempfile.TemporaryDirectory() as tmp:
+        regenerated = Path(tmp) / "regenerated"
+        sheet, plan = generate(record["seed"], record["params"], record["exclude_codes"])
+        write_outputs(sheet, plan, regenerated, seed=record["seed"], params=record["params"],
+                      exclude_codes=record["exclude_codes"])
+        for path in sorted(regenerated.iterdir()):
+            original = source(path.name) if path.name in REVEALED_NAMES else runsheet_dir / path.name
+            if path.name == KEY_FILE and not original.is_file():
+                problems.append(f"{original} is missing")
+            elif original.is_file() and original.read_bytes() != path.read_bytes():
+                problems.append(f"{original.name} differs from the file regenerated from the seed")
+    return problems
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+
+def _require_committed(path: Path, what: str) -> None:
+    path = Path(path).resolve()
+    top = _git(path.parent, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        raise RuntimeError(f"{path} is not inside a git repository")
+    repo, relative = Path(top.stdout.strip()), path.relative_to(Path(top.stdout.strip()).resolve())
+    if _git(repo, "ls-files", "--error-unmatch", str(relative)).returncode != 0:
+        raise RuntimeError(f"commit {what} ({relative}) before revealing the seed and key")
+    if _git(repo, "diff", "--quiet", "HEAD", "--", str(relative)).returncode != 0:
+        raise RuntimeError(f"{what} ({relative}) has uncommitted changes")
+
+
+def reveal(runsheet_dir: Path, dest: Path, data_manifest: Path) -> list[Path]:
+    """After data collection: copy the verified seed and key to `dest` for committing."""
+    runsheet_dir = Path(runsheet_dir)
+    _require_committed(data_manifest, "the data manifest")
+    _require_committed(runsheet_dir / STAMP_FILE, STAMP_FILE)
+    if problems := verify(runsheet_dir):
+        raise RuntimeError("verification failed: " + "; ".join(problems))
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=False)
+    copied = []
+    for name, revealed in REVEALED_NAMES.items():
+        shutil.copyfile(runsheet_dir / name, dest / revealed)
+        copied.append(dest / revealed)
+    return copied
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Blinded NS1 run sheet and dilution plan")
-    parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--stock-ng-per-ml", type=float, required=True,
+    parser = argparse.ArgumentParser(description="Blinded NS1 run sheet and dilution plan",
+                                     epilog="See the module docstring for the reveal procedure.")
+    parser.add_argument("--seed", type=int,
+                        help="Leave out (recommended) to draw a 128-bit seed; a typed seed must be >= 2**64")
+    parser.add_argument("--stock-ng-per-ml", type=float,
                         help="Concentration of the stock you pipette from (e.g. 1 mg/mL = 1000000)")
-    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--sessions", type=int, default=3)
     parser.add_argument("--levels", type=float, nargs="+", default=list(DEFAULT_LEVELS))
     parser.add_argument("--chain-levels", type=float, nargs="+", default=list(DEFAULT_LEVELS),
@@ -180,20 +313,53 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--readers", nargs="+", default=["R1", "R2", "R3"])
     parser.add_argument("--sample-ul", type=float, default=60.0)
     parser.add_argument("--exclude-codes-from", type=Path, nargs="*", default=[])
+    parser.add_argument("--reveal", type=Path, metavar="RUNSHEET_DIR",
+                        help="After data collection: verify, then copy the seed and key to --dest")
+    parser.add_argument("--data-manifest", type=Path, help="--reveal: the committed data manifest")
+    parser.add_argument("--dest", type=Path, help="--reveal: new folder for the revealed seed and key")
+    parser.add_argument("--verify", type=Path, metavar="RUNSHEET_DIR",
+                        help="Regenerate from the seed and compare with RANDOMISATION.txt and the files")
+    parser.add_argument("--revealed", type=Path, metavar="DIR",
+                        help="--verify: read the seed and key from this folder of revealed copies")
     args = parser.parse_args(argv)
+
+    if args.verify is not None:
+        problems = verify(args.verify, args.revealed)
+        print("verified" if not problems else "\n".join(problems))
+        return 1 if problems else 0
+    if args.reveal is not None:
+        if args.data_manifest is None or args.dest is None:
+            parser.error("--reveal needs --data-manifest and --dest")
+        try:
+            copied = reveal(args.reveal, args.dest, args.data_manifest)
+        except RuntimeError as exc:
+            print(f"Not revealed: {exc}", file=sys.stderr)
+            return 1
+        for path in copied:
+            print(f"revealed {path}")
+        print(f"Commit {args.dest} now. Anyone can check it with --verify {args.reveal} --revealed {args.dest}")
+        return 0
+
+    if args.stock_ng_per_ml is None or args.out_dir is None:
+        parser.error("--stock-ng-per-ml and --out-dir are required")
     if not set(args.levels) <= set(args.chain_levels):
         parser.error("Every cassette level must be part of the dilution chain")
+    if args.seed is None:
+        seed = secrets.randbits(128)
+    elif args.seed < MIN_TYPED_SEED:
+        parser.error("--seed is too small to stay secret: leave it out and the script draws one")
+    else:
+        seed = args.seed
     exclude = [code for path in args.exclude_codes_from for code in pd.read_csv(path).cassette_code]
-    sheet = build_runsheet(args.seed, sessions=args.sessions, levels=args.levels,
-                           reps_per_session=args.reps_per_session, blanks_per_session=args.blanks_per_session,
-                           block_prefix=args.block_prefix, exclude_codes=exclude)
-    per_level = {float(level): args.reps_per_session for level in args.levels}
-    plan = dilution_plan(args.chain_levels, per_level, stock_ng_per_ml=args.stock_ng_per_ml,
-                         sample_ul=args.sample_ul)
-    settings = " ".join(f"{k}={v}" for k, v in sorted(vars(args).items()) if k not in {"out_dir"})
-    for path in write_outputs(sheet, plan, args.out_dir, seed=args.seed, readers=args.readers,
-                              stock_ng_per_ml=args.stock_ng_per_ml, settings=settings):
+    params = {"stock_ng_per_ml": args.stock_ng_per_ml, "sessions": args.sessions, "levels": args.levels,
+              "chain_levels": args.chain_levels, "reps_per_session": args.reps_per_session,
+              "blanks_per_session": args.blanks_per_session, "block_prefix": args.block_prefix,
+              "readers": args.readers, "sample_ul": args.sample_ul}
+    sheet, plan = generate(seed, params, exclude)
+    for path in write_outputs(sheet, plan, args.out_dir, seed=seed, params=params, exclude_codes=exclude):
         print(path)
+    print(f"The seed is in {args.out_dir / SEED_FILE} only. Commit {STAMP_FILE} before the first session; "
+          "never commit the *_operator_only.* files.")
     return 0
 
 

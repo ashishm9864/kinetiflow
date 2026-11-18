@@ -37,3 +37,103 @@ existing torch `UserWarning` in `tests/test_aphynity.py:49`.
 
 **5.** This log and the five unzipped files were committed on `ns1-series`.
 The zip was not.
+
+## 2026-11-10: bring over attempt 1's docs, not its code
+
+- Deleted `docs/kinetiflow_ns1_addon.zip` (it was never committed).
+- From `ns1-attempt-1`, copied unchanged: `docs/PRIORS_PROVENANCE.md` and the
+  "SUPERSEDED" header on `docs/hCG_LFA_parameters_report.md`.
+- `.gitignore` copied with its NS1 block. Two lines were added because the
+  addon's `make_ns1_runsheet.py` writes the seed into `RANDOMISATION.txt` and
+  each code's level into `manifest_template.csv`: `RANDOMISATION.txt` and
+  `data/ns1/**/manifest_template.csv`. `KEY_operator_only.csv` was already
+  covered by `*_operator_only.*`. Checked by running the script in a scratch
+  repo: git would track only the reader sheets, the human-reads template and the
+  dilution plan, and none of these holds the seed or a code-to-level mapping.
+- `docs/PREREG_NS1_v1.md`: attempt 1's edits applied to the addon's version.
+  Section 8 now names `detect_front` in `scripts/analyze_ns1_series.py`. The
+  status line and Section 6 describe the addon run sheet (seed passed with
+  `--seed`, files in `data/ns1/runsheet_stage*/`, seed and key committed only
+  after the data manifest, check by rerunning with the same seed). There is no
+  `operator_only/` folder and no `reveal` command. Checked that a rerun with the
+  same seed reproduces the key and every fingerprint.
+- Not brought over: `src/ns1_series.py`, attempt 1's run sheet, its tests.
+- Mismatches still open. The prereg text is ahead of the addon code:
+  - `detect_front` in `scripts/analyze_ns1_series.py` takes the highest peak
+    within 300 s, not the first qualifying one (Section 8).
+  - The H2 secondary analysis at blank mean + 3 SD and its blank false-call
+    table are not implemented (Sections 3 and 9).
+  - The example seed `20261102` in the run-sheet header is also the bootstrap
+    `SEED` in `scripts/analyze_ns1_series.py`.
+- Tests: `183 passed, 1 warning in 78.70s`.
+
+## 2026-11-15: run-sheet blinding, first-peak front detection, H2 secondary
+
+**Run sheet (`scripts/make_ns1_runsheet.py`).** The seed was written into
+`RANDOMISATION.txt` twice, on the `seed:` line and again as `seed=` inside the
+`settings:` line. Now:
+- The seed is written only to `SEED_operator_only.json` (seed, settings, codes
+  excluded from earlier stages). Git ignores it through `*_operator_only.*`.
+- `RANDOMISATION.txt` holds the settings without the seed, fingerprints of the
+  committable files (reader sheets, reads template, dilution plan) and a
+  fingerprint of the seed file. It no longer fingerprints the key or the
+  manifest template. The stage-2 key has only 12!/(3!)^4 = 369,600 possible
+  orders, so its fingerprint could be matched by trying them all. The seed-file
+  fingerprint pins the key down without that weakness.
+- `--seed` is now optional. If it is left out, the script draws a 128-bit seed
+  with `secrets`. A typed seed below 2^64 is refused, because a short seed
+  (such as the example `20261102`) can be found by trial: regenerate the codes
+  for each candidate until they match a reader sheet.
+- New `--reveal RUNSHEET_DIR --data-manifest M --dest D`. It refuses to run
+  unless the data manifest and `RANDOMISATION.txt` are committed and unchanged.
+  It then regenerates every file from the seed, compares the copies, and writes
+  `SEED_revealed.json` and `KEY_revealed.csv` to `D`. Anyone can then run
+  `--verify RUNSHEET_DIR --revealed D`. The steps are in the script's docstring.
+- Tests: the seed (decimal, hex and grouped forms) never appears in any output
+  except `*_operator_only.*` or in printed output, for a typed seed and a
+  drawn one, at stage 1 and stage 2. Git ignores the seed file, the key and the
+  manifest template. A small typed seed is refused. A reveal round trip runs in
+  a scratch git repo, and an edited key fails verification. Checked that the
+  seed test fails when the seed is put back into `settings:`.
+- Not changed, still open: `.gitignore` still ignores `RANDOMISATION.txt`, which
+  is now meant to be committed. Prereg Section 6 still describes the old
+  behaviour (seed in `RANDOMISATION.txt`, `--seed <seed>`, commit the key).
+
+**Front detection (`detect_front` in `scripts/analyze_ns1_series.py`).** It
+now takes the first local maximum within 300 s that lies at least 10 DN above
+baseline, as prereg Section 8 says, not the highest point. A local maximum is
+at least its left neighbour and higher than its right one. A trace still
+rising at 300 s therefore has no front. New tests cover a synthetic
+high-concentration trace (40 DN conjugate peak, binding to 120 DN within 300 s)
+and a sub-threshold wiggle before the front. The old detector fails the first
+test: it puts the peak at 298 s.
+
+Old vs new on the 20 `KF-*` buffer analyses in `data/pilot_recordings`
+(19 run IDs; KF-010 was analysed twice): 18 are identical (10 with a front,
+8 with no front under both: 5 lack frames in the first 3 s and 3 have no peak).
+Two differ:
+- KF-009 (`review_recording_quality`): a narrow 24 DN bump at 13 s (one frame
+  high, back to 2 DN two frames later) comes before the 81 DN front at 30 s.
+  Front 27.8 s → 12.5 s.
+- KF-020: a first hump peaks near 12 s, but frames at 11–16 s fail
+  grey-reference screening, so the first usable local maximum is at 10 s
+  (51 DN). The 85 DN peak is at 24 s. Front 19.1 s → 9.3 s.
+So "in blanks the first peak is also the highest" does not hold for these two
+recordings. The rule was implemented as asked. Whether to add a width or
+gap condition is left to the team.
+
+**H2 secondary (`analyze_ns1_series.py`).** New FROZEN constant
+`H2_SECONDARY_K = 3.0`. Reader calls at blank mean + 3 SD (blanks judged
+leave-one-out) are given in `reader_positive_3sd` in `runs.csv`. A McNemar
+test against the 20-min human majority is reported with an unadjusted p,
+marked `in_holm_family: false`. A false-calls-on-blanks table shows the reader
+under both thresholds next to the human majority and each human reader at
+15:30 and 19:30, in `results.json` and `report.md`. The limit-of-blank analysis
+and `supported` are unchanged. On two synthetic studies, every primary result
+is identical to the old script's.
+
+**Sample volume (`--sample-ul`, prereg antigen budget).** Not changed. The
+request left the volume blank. The default is still 60 µL, which gives the
+prereg's 11.4 µg per stage-1 session.
+
+Tests: `191 passed, 1 warning, 107 subtests passed in 150.33s`.

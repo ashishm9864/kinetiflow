@@ -16,3 +16,15 @@ figures/
 logs/
 *.pt.tmp
 .worktrees/
+
+# NS1 series: blinding files held by the operator only (pre-registration Section 6)
+operator_only/
+*_operator_only.*
+# scripts/make_ns1_runsheet.py writes the seed and settings into RANDOMISATION.txt,
+# and every cassette code's level into manifest_template.csv (the key, in another form)
+RANDOMISATION.txt
+data/ns1/**/manifest_template.csv
+# NS1 series files that are versioned despite data/*
+!data/geometry.csv
+!data/ns1/
+!data/ns1_key/
