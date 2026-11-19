@@ -137,3 +137,7 @@ request left the volume blank. The default is still 60 µL, which gives the
 prereg's 11.4 µg per stage-1 session.
 
 Tests: `191 passed, 1 warning, 107 subtests passed in 150.33s`.
+
+## 2026-11-19: application-time corrections to the pilot analyses
+
+In 17 saved pilot analyses the application time had been added to the endpoint (and in 16 to the early window); corrected summaries were recomputed from the saved traces (videos deleted 18 Nov) with endpoint 1200 s and early window 60 s after application, originals untouched; see `docs/recheck_apptime/CORRECTIONS.md`, `docs/PAPER_ERRATA_2026-11-19.md` and `docs/DATA_PROVENANCE.md` (limit of blank 4.9 DN with KF-007, 2.2 DN without).
