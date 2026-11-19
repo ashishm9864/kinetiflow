@@ -69,6 +69,7 @@ iPhone can put it on the home screen like an app.
 | `phone_capture/static/sha256.js` | Fingerprints (SHA-256) of upload pieces. |
 | `phone_capture/static/regions.js` | The region screen (zoom, finger drawing, fine adjust, templates) and the application-time screen. |
 | `phone_capture/static/result.js` | Run details, the "analysing" screen, the result screen with the chart, and the list of recent recordings. |
+| `phone_capture/static/replay.js` | Replay for demonstrations: the saved curve builds up beside the video at 30× speed, from saved files only. |
 | `phone_capture/Start KinetiFlow Phone.command` | Double-click launcher: starts the server in phone mode and keeps the Mac awake. |
 | `tests/test_phone_app.py` | Automatic tests of all of the above, including the phone-equals-desktop test. |
 

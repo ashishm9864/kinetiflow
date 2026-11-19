@@ -35,7 +35,9 @@ One page for the booth. Details: `phone_capture/PHONE_APP.md`. How it works (for
    line darkens over time with the same code as our pre-registered study.
 2. **A saved result.** Start screen › "Recent recordings on the Mac" › a finished run: contrast
    curve, early estimate vs measured endpoint, the recording checks. Tap **Replay** to show the
-   curve building up beside the video at 30× speed.
+   curve building up beside the video at 30× speed ("Replay a saved analysis" on the start screen
+   lists every analysis on the Mac). On the Mac's screen instead:
+   `.venv-review/bin/python phone_capture/server.py --demo data/pilot_recordings/<run folder>`.
 3. **Live (optional, 2 minutes).** "Use phone camera app" › film a cassette on the stand for about
    1 minute › Use Video › upload › "Use saved template" › check the boxes › set the application
    time › Protocol **"Live demo only: endpoint 40 s"** › Analyse. Never use this preset for study data.

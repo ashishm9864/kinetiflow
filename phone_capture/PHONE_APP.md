@@ -194,6 +194,25 @@ analysis/<job>/<run code>-<job>.zip   the three files, plus recording_settings.j
 
 "Recent recordings on the Mac" on the start screen reopens any earlier run and its result.
 
+## Replay (for demonstrations)
+
+**Replay** on the result screen, or "Replay a saved analysis" on the start screen (every analysis
+on the Mac, from the phone or the desktop page), plays the saved contrast curve building up at 30×
+(10×, 60× or 120× selectable; the slider jumps to any time) beside the matching video frames, cut
+to the cassette with the regions drawn on them. It reads only saved files: the curve from
+`trace.csv` (time after application, and `video_time_s` to pick each frame) and frames from the
+video that analysis read. Nothing is analysed again and nothing is written. If the video is no
+longer on the Mac, the curve is replayed alone.
+
+On the Mac, to open a replay straight away in the Mac's browser (wide layout, frame beside the curve):
+
+```
+.venv-review/bin/python phone_capture/server.py --demo data/pilot_recordings/<run folder>
+```
+
+This takes the run's newest analysis; give `.../analysis/<job>` for a particular one. It combines
+with `--lan` so the phone can be used at the same time.
+
 ## Troubleshooting
 
 | Problem | What to do |
@@ -221,6 +240,7 @@ analysis/<job>/<run code>-<job>.zip   the three files, plus recording_settings.j
 | `uploads.py` | Resumable chunked uploads: checks each 8 MiB piece's SHA-256, writes it in place, reports missing pieces, recognises a file chosen again, and moves the finished file into its run folder. |
 | `recording.py` | Saves an uploaded video (read-only, fingerprinted), checks that OpenCV reads it with valid timestamps, makes a repackaged copy if not, and writes `recording_settings.json`. |
 | `static/mobile.html`, `mobile.js`, `mobile.css` | The phone app's page, upload logic and layout. |
+| `static/replay.js` | Replay: the saved curve building up beside the video frames (saved outputs only). |
 | `static/result.js` | Run details, the analysing screen, the result screen with the contrast chart, and the list of recent recordings. |
 | `static/sha256.js` | SHA-256 of upload pieces: the browser's own on HTTPS, a small standard implementation on plain HTTP. |
 | `static/regions.js` | The region and application-time screens: frame viewer with zoom, finger drawing, templates. |

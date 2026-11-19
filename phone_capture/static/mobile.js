@@ -80,6 +80,7 @@ function showCapabilities(caps) {
 // ------------------------------------------------------------------ screens
 function show(screen) {
   for (const el of document.querySelectorAll('.screen')) el.classList.toggle('hidden', el.id !== 'screen-' + screen);
+  document.body.classList.toggle('wide', screen === 'replay');   // Replay uses the width of a Mac screen
   window.scrollTo(0, 0);
 }
 

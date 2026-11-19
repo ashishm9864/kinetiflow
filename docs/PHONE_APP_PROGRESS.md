@@ -19,7 +19,7 @@ decisions below and this file, then carry on from "Next".
 | IRIS 3. E. Analysis and result | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 3") | equivalence test passes |
 | IRIS 4. Upload reliability | done (Mac + headless Chrome); iPhone Photos/Files question open | see git log ("IRIS step 4") | chunked, resumable, recompression warning |
 | IRIS 5. Fair readiness | done | see git log ("IRIS step 5") | launcher, checklist, explainer |
-| IRIS 6. F. Replay | not started | — | |
+| IRIS 6. F. Replay | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 6") | saved outputs only; `--demo` |
 | IRIS 7. B. In-app recorder (stretch) | not started | — | behind `--experimental-recorder`; stop 6 pm IST 20 Nov |
 | Timing check | not started | — | only for B |
 | IRIS 8. Finish | not started | — | no merge, no push |
@@ -137,11 +137,23 @@ Check with `git diff 7fd0b6e -- <those files>` before every commit.
   when port 8765 is taken. `phone_capture/FAIR_CHECKLIST.md`, `docs/HOW_THE_PHONE_APP_WORKS.md`.
   Added a "Live demo only: endpoint 40 s" preset for a 1-minute booth demo.
 
+- 2026-11-19: IRIS step 6 (feature F, Replay): `static/replay.js`, "Replay" on the result
+  screen, "Replay a saved analysis" on the start screen (`GET /api/m/saved`: every analysis on
+  the Mac, phone or desktop page), `server.py --demo <run folder | analysis folder>`. The result
+  route now serves any saved analysis and the frame route takes `job=` (the video that analysis
+  read). Tested in headless Chrome on KF-003 (`13a758b6…`, the 65 s MP4, a copy in a scratch
+  folder): 66 frames cut to the cassette, 29.9 s of trace per second at 30×, ends with "Play
+  again"; the `#replay=` link and the result-screen button open the phone run; Mac-width layout
+  puts the frame beside the curve. A test checks that replay writes nothing in the run folders.
+  Of the 25 run folders on the Mac, only KF-003 (`13a758b6…`) has both a video and an analysis
+  of a real cassette (the other video with an analysis is the synthetic SOFTWARE-TEST-ONLY AVI).
+
 ## Next
 
-- IRIS step 6: feature F (replay).
+- Combined phone test (iPhone 17; Android if available), then IRIS step 7 (B, stretch) only
+  after that test passes.
 
 ## Waiting on you
 
-- Nothing blocking. Phone test 1 (and the Mac setup: Rosetta, `mkcert -install`) is folded into
-  the combined phone test after step 6.
+- **The combined phone test** (steps 1–6 on the iPhone 17): the numbered steps are in the chat
+  message of 19 Nov after step 6. Step 7 (B) starts only after it.

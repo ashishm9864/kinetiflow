@@ -95,3 +95,13 @@ input[type=range] { padding: 0; min-height: 36px; border: 0; background: transpa
 ul.warnings { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.4; }
 ul.warnings li { margin: 4px 0; }
 @media (min-width: 560px) { .metrics { grid-template-columns: 1fr 1fr 1fr; } }
+/* Replay */
+.replay-grid { display: flex; flex-direction: column; gap: 10px; }
+.replay-frame-box { display: flex; justify-content: center; background: #222; border-radius: 8px; overflow: hidden; }
+.replay-frame-box canvas { display: block; }
+label.inline { display: flex; align-items: center; gap: 8px; }
+label.inline select { margin-top: 0; }
+@media (min-width: 900px) {
+  body.wide main { max-width: 1180px; }
+  body.wide .replay-grid { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: start; }
+}

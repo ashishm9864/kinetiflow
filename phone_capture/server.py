@@ -180,6 +180,44 @@ class PilotServer(ThreadingHTTPServer):
                     "browser_file_type": meta.get("type"), "browser_last_modified": meta.get("last_modified")}
         return self.new_phone_run(folder, saved, meta["method"], meta["name"], user_agent, transfer)
 
+    # ------------------------------------------------------------ saved analyses (phone and desktop runs)
+
+    def saved_job(self, run_id: str, job_id: str) -> Path:
+        """analysis/<job>/ of any run folder (phone or desktop page) that holds a finished analysis."""
+        if not RUN_ID.fullmatch(run_id or "") or not RUN_ID.fullmatch(job_id or ""):
+            raise ValueError("Unknown analysis.")
+        job_dir = self.output_root / run_id / "analysis" / job_id
+        if not (job_dir / "summary.json").is_file() or not (job_dir / "trace.csv").is_file():
+            raise ValueError("No finished analysis with that id.")
+        return job_dir
+
+    def job_video(self, job_dir: Path) -> Path | None:
+        """The video file this analysis read, if it is still in its run folder."""
+        summary = json.loads((job_dir / "summary.json").read_text())
+        name = Path(str(summary.get("provenance", {}).get("source_path", ""))).name
+        video = job_dir.parent.parent / name
+        return video if name and video.is_file() and video.parent == job_dir.parent.parent else None
+
+    def saved_analyses(self) -> list[dict]:
+        """Every finished analysis under the output folder, newest first, for the replay list."""
+        found = []
+        for summary_path in self.output_root.glob("*/analysis/*/summary.json"):
+            job_dir = summary_path.parent
+            run_id, job_id = job_dir.parent.parent.name, job_dir.name
+            if not RUN_ID.fullmatch(run_id) or not RUN_ID.fullmatch(job_id) or not (job_dir / "trace.csv").is_file():
+                continue
+            try:
+                summary = json.loads(summary_path.read_text())
+            except (OSError, ValueError):
+                continue
+            meta = summary.get("provenance", {}).get("metadata", {})
+            found.append({"run_id": run_id, "job_id": job_id, "run_code": meta.get("run_id"),
+                          "assay": meta.get("assay"), "analysis_utc": summary.get("provenance", {}).get("analysis_utc"),
+                          "recording_status": summary.get("recording_status"),
+                          "phone_run": (job_dir.parent.parent / recording.SETTINGS_FILE).is_file(),
+                          "has_video": self.job_video(job_dir) is not None})
+        return sorted(found, key=lambda a: a["analysis_utc"] or "", reverse=True)
+
     def start_preparation(self, run_id: str) -> None:
         with self.lock:
             if run_id in self.preparing:
@@ -623,12 +661,14 @@ class PilotHandler(BaseHTTPRequestHandler):
                 return self.json_response({"runs": self.server_runs_list()})
             if path == "profile":
                 return self.json_response(self.server.profile)
+            if path == "saved":
+                return self.json_response({"analyses": self.server.saved_analyses()})
             if parts[0] == "runs" and len(parts) == 2:
                 return self.phone_run_status(parts[1])
             if parts[0] == "runs" and len(parts) == 4 and parts[2] == "result":
                 return self.phone_result(parts[1], parts[3])
             if parts[0] == "runs" and len(parts) == 3 and parts[2] == "frame":
-                return self.phone_frame(parts[1], one("t"), one("w"), one("crop"), one("q"))
+                return self.phone_frame(parts[1], one("t"), one("w"), one("crop"), one("q"), one("job"))
             if path == "templates":
                 width, height = int(one("width", "0")), int(one("height", "0"))
                 if width <= 0 or height <= 0:
@@ -640,9 +680,17 @@ class PilotHandler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ phone app: regions (feature D)
 
-    def phone_frame(self, run_id, t, max_width, crop, quality):
-        """One video frame as JPEG. Header X-Frame-Time gives its time in the video (seconds)."""
-        source, _ = self.server.analysis_source(run_id)
+    def phone_frame(self, run_id, t, max_width, crop, quality, job=None):
+        """One video frame as JPEG. Header X-Frame-Time gives its time in the video (seconds).
+
+        With `job`, the frame comes from the video that saved analysis read (for Replay).
+        """
+        if job:
+            source = self.server.job_video(self.server.saved_job(run_id, job))
+            if source is None:
+                raise ValueError("The video of this analysis is no longer on the Mac.")
+        else:
+            source, _ = self.server.analysis_source(run_id)
         frame, time_s = regions.frame_at(source, None if t in (None, "") else float(t))
         crop_rect = [float(v) for v in crop.split(",")] if crop else None
         if crop_rect is not None and len(crop_rect) != 4:
@@ -703,22 +751,36 @@ class PilotHandler(BaseHTTPRequestHandler):
         self.json_response(entry, 202)
 
     def phone_result(self, run_id: str, job_id: str):
-        """The saved outputs of one finished analysis: summary.json and trace.csv as JSON columns."""
-        folder = self.server.run_folder(run_id)
-        if not RUN_ID.fullmatch(job_id) or not (folder / "analysis" / job_id / "summary.json").is_file():
-            return self.json_response({"error": "No finished analysis with that id."}, 404)
-        job_dir = folder / "analysis" / job_id
+        """The saved outputs of one finished analysis: summary.json and trace.csv as JSON columns.
+
+        Works for phone runs and desktop-page runs alike, and only reads saved files (used by the
+        result screen and by Replay; nothing is analysed again).
+        """
+        try:
+            job_dir = self.server.saved_job(run_id, job_id)
+        except ValueError as exc:
+            return self.json_response({"error": str(exc)}, 404)
         summary = json.loads((job_dir / "summary.json").read_text())
-        columns = {name: [] for name in ("t_seconds", "test_contrast_dn", "control_contrast_dn", "frame_accepted")}
+        numeric = ("t_seconds", "video_time_s", "test_contrast_dn", "control_contrast_dn")
+        columns = {name: [] for name in numeric + ("frame_accepted",)}
         with (job_dir / "trace.csv").open(newline="") as handle:
             for row in csv.DictReader(handle):
-                for name in ("t_seconds", "test_contrast_dn", "control_contrast_dn"):
+                for name in numeric:
                     value = row.get(name, "").strip()
                     number = float(value) if value else None
                     columns[name].append(number if number is None or math.isfinite(number) else None)
                 columns["frame_accepted"].append(row.get("frame_accepted", "").strip().lower() in ("true", "1"))
         zip_file = next(job_dir.glob("*.zip"), None)
-        self.json_response({"summary": summary, "trace": columns,
+        video = self.server.job_video(job_dir)
+        frame_size = None
+        if video is not None:
+            try:
+                first, _ = regions.frame_at(video, None)
+                frame_size = [first.shape[1], first.shape[0]]
+            except ValueError:
+                video = None
+        self.json_response({"summary": summary, "trace": columns, "video_available": video is not None,
+                            "frame_size": frame_size,
                             "zip": ("/outputs/" + zip_file.relative_to(self.server.output_root).as_posix()
                                     if zip_file else None)})
 
@@ -772,6 +834,9 @@ def parse_args(argv=None):
     parser.add_argument("--lan-ip", help="With --lan: use this address instead of detecting it")
     parser.add_argument("--new-token", action="store_true",
                         help="Replace the access token; old links and home-screen icons stop working")
+    parser.add_argument("--demo", type=Path, metavar="RUN_FOLDER",
+                        help="Open the Replay of a saved run (its newest analysis, or give .../analysis/<job>) "
+                             "in the Mac's browser. Uses saved outputs only.")
     parser.add_argument("--max-upload-gb", type=float, default=MAX_UPLOAD_BYTES / 1024**3,
                         help="Largest recording accepted, in GiB (default 4)")
     args = parser.parse_args(argv)
@@ -817,6 +882,22 @@ def make_server(args, lan_dir: Path = lan.LAN_DIR):
     return server, phone_url, f"{scheme}://127.0.0.1:{server.server_port}/?t={token}"
 
 
+def demo_target(path: Path, output_root: Path) -> tuple[str, str]:
+    """(run id, job id) for --demo: a run folder (its newest finished analysis) or an analysis folder."""
+    path = Path(path).expanduser().resolve()
+    if path.parent.name == "analysis":
+        run_folder, jobs = path.parent.parent, [path]
+    else:
+        run_folder = path
+        jobs = sorted((p.parent for p in path.glob("analysis/*/summary.json")), key=lambda p: p.stat().st_mtime)
+    if run_folder.parent != output_root or not RUN_ID.fullmatch(run_folder.name):
+        raise SystemExit(f"--demo needs a run folder inside {output_root}.")
+    jobs = [j for j in jobs if (j / "summary.json").is_file() and (j / "trace.csv").is_file()]
+    if not jobs:
+        raise SystemExit(f"No finished analysis (summary.json + trace.csv) in {path}.")
+    return run_folder.name, jobs[-1].name
+
+
 def watch_network(address: str, every_s: float = 15.0) -> None:
     """LAN mode: say in the terminal when the Mac leaves the network or its address changes."""
     last = "ok"
@@ -855,7 +936,13 @@ def main():
               "Press Control-C to stop.", flush=True)
     if phone_url is not None:
         threading.Thread(target=watch_network, args=(server.lan_info["address"],), daemon=True).start()
-    if args.open:
+    if args.demo is not None:
+        run_id, job_id = demo_target(args.demo, server.output_root)
+        base = mac_url.split("?")[0].rstrip("/")
+        replay_url = f"{base}/m{'?t=' + server.token if server.token else ''}#replay={run_id}/{job_id}"
+        print(f"Replay of {run_id[:8]}/{job_id[:8]}: {replay_url}", flush=True)
+        threading.Timer(0.5, lambda: webbrowser.open(replay_url)).start()
+    elif args.open:
         threading.Timer(0.5, lambda: webbrowser.open(mac_url)).start()
     try:
         server.serve_forever()

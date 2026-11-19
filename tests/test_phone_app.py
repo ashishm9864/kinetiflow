@@ -758,3 +758,61 @@ def test_ffmpeg_remux_when_ffmpeg_runs():
                        check=True, capture_output=True, timeout=120)
         check = recording.check_video(out)
         assert check["decodable"] and check["timestamps_ok"]
+
+
+# ------------------------------------------------------------------ IRIS step 6: replay (feature F)
+
+def test_replay_reads_only_saved_outputs_of_desktop_and_phone_runs():
+    with plain_server() as (url, temp):
+        video = make_video(temp / "clip.mp4", frames=300, fps=10).read_bytes()
+        code, _, body = status(url + "/upload", data=video, method="POST", headers={"X-Filename": "clip.mp4"})
+        request = {"upload_id": json.loads(body)["upload_id"], "rois": ROIS_A, "metadata": META,
+                   "reaction_start_s": 2.0, **SETTINGS}
+        code, _, body = status(url + "/analyze", data=json.dumps(request).encode(), method="POST",
+                               headers={"Content-Type": "application/json"})
+        desktop = wait_json(url + "/jobs/" + json.loads(body)["job_id"], lambda j: j["status"] != "running")
+        assert desktop["status"] == "complete", desktop
+        code, _, body = phone_upload(url, video, name="clip.mp4", token="")
+        run_id = json.loads(body)["run_id"]
+        wait_for_preparation(url, run_id, token="")
+        phone = phone_analysis(url, run_id, [{"position": "A", "rois": ROIS_A, "reaction_start_s": 2.0, "metadata": META}])["cassettes"][0]
+        runs = temp / "runs"
+        before = {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in runs.rglob("*")}
+
+        saved = json.loads(status(url + "/api/m/saved")[2])["analyses"]
+        assert len(saved) == 2 and all(a["has_video"] for a in saved)
+        assert sorted(a["phone_run"] for a in saved) == [False, True]
+        desktop_entry = next(a for a in saved if not a["phone_run"])
+        for entry in (desktop_entry, {"run_id": run_id, "job_id": phone["job_id"]}):
+            result = json.loads(status(f"{url}/api/m/runs/{entry['run_id']}/result/{entry['job_id']}")[2])
+            assert result["video_available"] and result["frame_size"] == [160, 120]
+            assert len(result["trace"]["video_time_s"]) == len(result["trace"]["t_seconds"]) == result["summary"]["sampled_frames"]
+            # Frames of the video that analysis read, cropped like the replay does.
+            code, headers, jpeg = status(f"{url}/api/m/runs/{entry['run_id']}/frame?t=12.5&w=80&crop=10,10,100,80&job={entry['job_id']}")
+            assert code == 200 and headers["Content-Type"] == "image/jpeg" and jpeg[:2] == b"\xff\xd8"
+            assert abs(float(headers["X-Frame-Time"]) - 12.5) < 0.11
+        # Replay wrote nothing.
+        assert {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in runs.rglob("*")} == before
+        # Unknown or malformed ids are refused.
+        assert status(f"{url}/api/m/runs/{run_id}/result/{'0' * 32}")[0] == 404
+        assert status(f"{url}/api/m/runs/{run_id}/frame?t=1&job=../../etc")[0] == 400
+        # --demo: a run folder gives its newest analysis; an analysis folder gives itself.
+        assert server_module.demo_target(runs / run_id, runs.resolve()) == (run_id, phone["job_id"])
+        job_dir = runs / desktop_entry["run_id"] / "analysis" / desktop_entry["job_id"]
+        assert server_module.demo_target(job_dir, runs.resolve()) == (desktop_entry["run_id"], desktop_entry["job_id"])
+        with pytest.raises(SystemExit):
+            server_module.demo_target(temp, runs.resolve())
+
+
+def test_replay_without_the_video_still_serves_the_curve():
+    with plain_server() as (url, temp):
+        job_dir = temp / "runs" / ("a" * 32) / "analysis" / ("b" * 32)
+        job_dir.mkdir(parents=True)
+        (job_dir / "summary.json").write_text(json.dumps({"provenance": {"source_path": "/gone/original.mp4", "metadata": {"run_id": "OLD"}},
+                                                          "sampled_frames": 2}))
+        (job_dir / "trace.csv").write_text("t_seconds,video_time_s,test_contrast_dn,control_contrast_dn,frame_accepted\n0,1,2.5,,True\n1,2,nan,3,False\n")
+        result = json.loads(status(f"{url}/api/m/runs/{'a' * 32}/result/{'b' * 32}")[2])
+        assert result["video_available"] is False and result["frame_size"] is None
+        assert result["trace"]["test_contrast_dn"] == [2.5, None] and result["trace"]["frame_accepted"] == [True, False]
+        code, _, body = status(f"{url}/api/m/runs/{'a' * 32}/frame?t=1&job={'b' * 32}")
+        assert code == 400 and b"no longer on the Mac" in body

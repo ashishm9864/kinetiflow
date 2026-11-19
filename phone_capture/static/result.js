@@ -225,7 +225,7 @@ async function renderCassette(runId, pos) {
   list.replaceChildren();
   row(list, 'Endpoint', `${policy.endpoint_s} s after application`);
   row(list, 'Early window', `${policy.early_window_s} s`);
-  row(list, 'Application time in video', `${Number(policy.reaction_start_s ?? c.reaction_start_s).toFixed(3)} s`);
+  row(list, 'Application time in video', `${Number(policy.reaction_start_video_s ?? c.reaction_start_s).toFixed(3)} s`);
   row(list, 'Frames analysed per second', String(policy.sample_hz));
   row(list, 'Grey drift limit', `${policy.max_grey_drift_dn} DN`);
   row(list, 'Control threshold', policy.control_min_contrast_dn == null ? 'none' : `${policy.control_min_contrast_dn} DN`);
@@ -261,7 +261,8 @@ function renderRecording(c) {
 
 // Contrast against time, drawn like the desktop page: shaded early and endpoint windows, test and
 // control contrast of accepted frames, the early estimate held constant, ticks for screened-out frames.
-function drawChart(canvas, trace, s) {
+function drawChart(canvas, trace, s, opts = {}) {
+  const upTo = opts.upTo ?? Infinity;          // Replay draws the curve only up to this time
   const css = canvas.parentElement.clientWidth || 320, cssH = 230, dpr = Math.min(3, window.devicePixelRatio || 1);
   canvas.style.width = css + 'px'; canvas.style.height = cssH + 'px';
   canvas.width = Math.round(css * dpr); canvas.height = Math.round(cssH * dpr);
@@ -274,7 +275,7 @@ function drawChart(canvas, trace, s) {
   const values = rows.filter(r => r.ok).flatMap(r => [r.test, r.control]).filter(Number.isFinite);
   if (baseline && Number.isFinite(baseline.endpoint_estimate_test_contrast_dn)) values.push(baseline.endpoint_estimate_test_contrast_dn);
   if (!rows.length || !values.length) {
-    $('r-chart-note').textContent = 'No accepted finite optical values available to plot.';
+    if (upTo === Infinity) $('r-chart-note').textContent = 'No accepted finite optical values available to plot.';
     return;
   }
   const start = Math.min(0, ...rows.map(r => r.t)), end = Math.max(1, ...rows.map(r => r.t));
@@ -303,6 +304,7 @@ function drawChart(canvas, trace, s) {
     ctx.strokeStyle = colour; ctx.lineWidth = 1.8; ctx.setLineDash(dash); ctx.beginPath();
     let prev = null;
     for (const r of rows) {
+      if (r.t > upTo) break;
       if (!r.ok || !Number.isFinite(r[name])) { prev = null; continue; }
       if (prev && r.t - prev.t <= maxGap) ctx.lineTo(x(r.t), y(r[name])); else ctx.moveTo(x(r.t), y(r[name]));
       prev = r;
@@ -311,10 +313,15 @@ function drawChart(canvas, trace, s) {
   }
   ctx.setLineDash([]);
   ctx.strokeStyle = '#696969'; ctx.lineWidth = 1;
-  for (const r of rows) if (!r.ok) { ctx.beginPath(); ctx.moveTo(x(r.t), cssH - B + 3); ctx.lineTo(x(r.t), cssH - B + 7); ctx.stroke(); }
+  for (const r of rows) if (!r.ok && r.t <= upTo) { ctx.beginPath(); ctx.moveTo(x(r.t), cssH - B + 3); ctx.lineTo(x(r.t), cssH - B + 7); ctx.stroke(); }
   if (baseline && Number.isFinite(baseline.endpoint_estimate_test_contrast_dn)) {
-    const v = baseline.endpoint_estimate_test_contrast_dn, a = baseline.last_observation_s, b = Math.min(end, policy.endpoint_s ?? end);
+    const v = baseline.endpoint_estimate_test_contrast_dn, a = baseline.last_observation_s, b = Math.min(end, policy.endpoint_s ?? end, upTo);
     if (b >= a) { ctx.strokeStyle = '#6b6b6b'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(x(a), y(v)); ctx.lineTo(x(b), y(v)); ctx.stroke(); ctx.setLineDash([]); }
+  }
+  if (Number.isFinite(upTo)) {                // Replay: a cursor at the current time
+    ctx.strokeStyle = '#262626'; ctx.lineWidth = 1; ctx.beginPath();
+    ctx.moveTo(x(Math.min(end, upTo)), T); ctx.lineTo(x(Math.min(end, upTo)), T + ph); ctx.stroke();
+    return;
   }
   $('r-chart-note').textContent = 'Actual exported observations. Shaded: early window and endpoint window. Screened-out frames are ticks at the bottom and do not connect the curves.';
 }

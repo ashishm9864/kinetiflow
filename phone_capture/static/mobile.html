@@ -35,6 +35,13 @@
     <ul class="checks" id="recent-list"></ul>
   </div>
 
+  <details class="card hidden" id="saved">
+    <summary>Replay a saved analysis</summary>
+    <p class="small">Every analysis on the Mac, from the phone or the desktop page. Replay shows the saved curve
+      building up beside the video; nothing is analysed again.</p>
+    <ul class="checks" id="saved-list"></ul>
+  </details>
+
   <details class="card" id="phone-details">
     <summary>This phone</summary>
     <ul id="capabilities" class="checks"></ul>
@@ -252,7 +259,7 @@
       <h2>Analysis settings</h2>
       <ul class="checks" id="r-settings"></ul>
     </div>
-    <a class="button" id="r-zip" download>Download ZIP</a>
+    <div class="row"><a class="button" id="r-zip" download>Download ZIP</a><button class="secondary" id="r-replay">Replay</button></div>
   </div>
   <div class="card stack">
     <h2>Recording details</h2>
@@ -266,11 +273,34 @@
   </div>
 </section>
 
+<section id="screen-replay" class="screen hidden">
+  <div class="card stack">
+    <h2 id="replay-title">Replay</h2>
+    <div class="small" id="replay-status" role="status"></div>
+    <div class="replay-grid">
+      <div class="replay-frame-box" id="replay-frame-box"><canvas id="replay-frame" aria-label="Video frame at the replay time"></canvas></div>
+      <div>
+        <div class="timebig" id="replay-time"></div>
+        <div><canvas id="replay-chart" role="img" aria-label="Saved contrast curve up to the replay time"></canvas></div>
+        <div class="legend"><span style="--c:#c2185b">Test</span><span style="--c:#1565c0" class="dotted">Control / reference</span><span style="--c:#6b6b6b" class="dashed">Early estimate</span></div>
+      </div>
+    </div>
+    <input type="range" id="replay-slider" min="0" max="1" step="0.5" value="0" aria-label="Replay time">
+    <div class="row">
+      <button id="replay-play">Play</button>
+      <label class="inline">Speed<select id="replay-speed"><option value="10">10×</option><option value="30" selected>30×</option><option value="60">60×</option><option value="120">120×</option></select></label>
+    </div>
+    <p class="small">Saved outputs only: the curve from trace.csv and frames from the original video. Nothing is analysed again.</p>
+  </div>
+  <button class="secondary" id="replay-back">Back to start</button>
+</section>
+
 </main>
 <footer class="disclaimer">Research prototype. Not a diagnostic test. Forecasting models are validated only on simulated data.</footer>
 <script src="/static/sha256.js__TOKEN_QUERY__"></script>
 <script src="/static/mobile.js__TOKEN_QUERY__"></script>
 <script src="/static/regions.js__TOKEN_QUERY__"></script>
 <script src="/static/result.js__TOKEN_QUERY__"></script>
+<script src="/static/replay.js__TOKEN_QUERY__"></script>
 </body>
 </html>
