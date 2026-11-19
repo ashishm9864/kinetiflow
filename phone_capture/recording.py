@@ -1,0 +1,326 @@
+"""Recording files for the phone app: save an upload, check it, and prepare it for analysis.
+
+Rules (team decision, 19 Nov 2026):
+- The original recording is never changed, moved or deleted. It is saved once, made read-only,
+  and its SHA-256, size and duration go into recording_settings.json next to it.
+- If OpenCV cannot read the original with valid timestamps, a *copy* is made by remuxing
+  (re-packing the same compressed video into a new container, no re-encoding): with ffmpeg if
+  it actually runs, otherwise with macOS's avconvert (MP4/MOV only). Only if remuxing fails is
+  the video transcoded (re-encoded), which is logged because it changes pixel values slightly.
+- ffmpeg/avconvert are used only to repackage files, never for any measurement.
+
+The analysis itself is the unchanged `pilot_analysis.analyze_recording`, run on the prepared
+copy if one was needed, otherwise on the original.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+VIDEO_SUFFIXES = {".mov", ".mp4", ".m4v", ".webm", ".mkv"}
+APPLE_SUFFIXES = {".mov", ".mp4", ".m4v"}           # what avconvert can read
+SETTINGS_FILE = "recording_settings.json"
+CHUNK = 1024 * 1024
+HEVC_ADVICE = ("This phone recorded in HEVC (High Efficiency), which could not be decoded here. "
+               "On iPhone set Settings › Camera › Formats › Most Compatible, record again and upload.")
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# ------------------------------------------------------------------ saving the upload
+
+def sniff_suffix(head: bytes) -> str | None:
+    """Recognise a video container from its first bytes when the file name has no usable suffix."""
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        return ".mov" if head[8:12] == b"qt  " else ".mp4"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm"
+    return None
+
+
+def save_original(read, length: int, folder: Path, name_suffix: str) -> dict:
+    """Stream `length` bytes from `read` into folder/original<suffix>, hashing on the way.
+
+    The file is written once (exclusive create) and then made read-only. Returns its
+    name, size and SHA-256. A partial file from a broken upload is removed: the phone
+    still holds the recording, so nothing original is lost.
+    """
+    first = read(min(CHUNK, length))
+    if not first:
+        raise ValueError("The upload contained no data.")
+    suffix = name_suffix if name_suffix in VIDEO_SUFFIXES else sniff_suffix(first)
+    if suffix is None:
+        raise ValueError("This does not look like a video (MOV, MP4, M4V or WebM).")
+    folder.mkdir(parents=True, exist_ok=False)
+    target = folder / ("original" + suffix)
+    digest = hashlib.sha256()
+    written = 0
+    try:
+        with target.open("xb") as handle:
+            chunk = first
+            while True:
+                handle.write(chunk)
+                digest.update(chunk)
+                written += len(chunk)
+                if written >= length:
+                    break
+                chunk = read(min(CHUNK, length - written))
+                if not chunk:
+                    raise ValueError("The upload stopped before the whole video arrived. Tap Retry.")
+        os.chmod(target, 0o444)                     # read-only from now on
+    except BaseException:
+        target.unlink(missing_ok=True)
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
+        raise
+    return {"file": target.name, "bytes": written, "sha256": digest.hexdigest()}
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(CHUNK), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+# ------------------------------------------------------------------ checking a video
+
+def fourcc_text(value: float) -> str:
+    code = int(value)
+    text = "".join(chr((code >> (8 * i)) & 0xFF) for i in range(4))
+    return text if text.isprintable() and text.strip() else ""
+
+
+def codec_name(fourcc: str) -> str:
+    f = fourcc.lower()
+    if f in ("avc1", "h264", "x264", "avc3"):
+        return "H.264"
+    if f in ("hvc1", "hev1", "hevc", "h265"):
+        return "HEVC"
+    if f in ("vp80", "vp08"):
+        return "VP8"
+    if f in ("vp90", "vp09"):
+        return "VP9"
+    if f in ("av01",):
+        return "AV1"
+    return fourcc or "unknown"
+
+
+def check_video(path: Path, frames: int = 90) -> dict:
+    """Can OpenCV (the same reader the analysis uses) decode this file with valid timestamps?
+
+    Reads the first `frames` frames the way `data_pipeline._iter_video` does and checks that
+    the container timestamps are finite, start at or after zero and strictly increase.
+    """
+    result = {"opened": False, "decodable": False, "timestamps_ok": False, "reason": ""}
+    cap = cv2.VideoCapture(str(path))
+    try:
+        if not cap.isOpened():
+            result["reason"] = "OpenCV could not open the file."
+            return result
+        result["opened"] = True
+        fourcc = fourcc_text(cap.get(cv2.CAP_PROP_FOURCC))
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        count = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+        result.update({"fourcc": fourcc, "codec": codec_name(fourcc),
+                       "fps_nominal": round(fps, 3) if np.isfinite(fps) and fps > 0 else None,
+                       "frame_count": int(count) if np.isfinite(count) and count > 0 else None})
+        stamps, shape = [], None
+        for _ in range(frames):
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+            shape = frame.shape
+            stamps.append(float(cap.get(cv2.CAP_PROP_POS_MSEC)))
+    finally:
+        cap.release()
+    if not stamps:
+        result["reason"] = "No frame could be decoded."
+        return result
+    result.update({"decodable": True, "height": int(shape[0]), "width": int(shape[1])})
+    t = np.asarray(stamps)
+    steps = np.diff(t)
+    if len(t) < 2:
+        result["reason"] = "Only one frame could be decoded."
+    elif not np.all(np.isfinite(t)) or t[0] < 0:
+        result["reason"] = "Frame timestamps are missing."
+    elif np.any(steps <= 0):
+        result["reason"] = "Frame timestamps do not increase."
+    else:
+        result.update({"timestamps_ok": True, "first_frame_ms": round(float(t[0]), 3),
+                       "median_frame_interval_ms": round(float(np.median(steps)), 3)})
+    return result
+
+
+def media_info(path: Path) -> dict:
+    """Duration, data rate and nominal frame rate from macOS avmediainfo (MOV/MP4 only)."""
+    tool = shutil.which("avmediainfo")
+    if not tool or Path(path).suffix.lower() not in APPLE_SUFFIXES:
+        return {}
+    try:
+        text = subprocess.run([tool, str(path)], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    info = {}
+    if m := re.search(r"^Duration: ([\d.]+) seconds", text, re.M):
+        info["duration_s"] = float(m.group(1))
+    if m := re.search(r"Format: ([^\n']+?) '(\w+)'", text):
+        info["format"] = m.group(1).strip()
+    if m := re.search(r"Estimated data rate: ([\d.]+) kbit/s", text):
+        info["data_rate_mbit_s"] = round(float(m.group(1)) / 1000, 3)
+    if m := re.search(r"Nominal frame rate: ([\d.]+) fps", text):
+        info["nominal_fps"] = float(m.group(1))
+    if m := re.search(r"Presentation Dimensions: (\d+) x (\d+)", text):
+        info["dimensions"] = [int(m.group(1)), int(m.group(2))]
+    return info
+
+
+def video_summary(path: Path, check: dict) -> dict:
+    """What we know about a video file, for recording_settings.json."""
+    info = media_info(path)
+    duration = info.get("duration_s")
+    method = "avmediainfo"
+    if duration is None and check.get("frame_count") and check.get("fps_nominal"):
+        duration, method = check["frame_count"] / check["fps_nominal"], "opencv_frame_count_over_fps"
+    size = Path(path).stat().st_size
+    rate = info.get("data_rate_mbit_s") or (round(size * 8 / duration / 1e6, 3) if duration else None)
+    return {"codec": check.get("codec"), "fourcc": check.get("fourcc"),
+            "width": check.get("width"), "height": check.get("height"),
+            "fps_nominal": info.get("nominal_fps") or check.get("fps_nominal"),
+            "frame_count": check.get("frame_count"),
+            "duration_s": round(duration, 3) if duration else None, "duration_method": method if duration else None,
+            "bitrate_mbit_s": rate}
+
+
+# ------------------------------------------------------------------ preparing a copy when needed
+
+def find_ffmpeg() -> str | None:
+    """Path to ffmpeg if it actually runs on this Mac (an Intel build needs Rosetta), else None."""
+    for candidate in (shutil.which("ffmpeg"), str(Path.home() / ".local" / "bin" / "ffmpeg")):
+        if candidate and Path(candidate).is_file():
+            try:
+                if subprocess.run([candidate, "-version"], capture_output=True, timeout=15).returncode == 0:
+                    return candidate
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return None
+
+
+def preparation_plan(suffix: str, ffmpeg: str | None, avconvert: str | None) -> list[tuple[str, list[str], str]]:
+    """The ordered list of (step name, command template, output suffix) to try.
+
+    Remux first (ffmpeg if it runs, otherwise avconvert for MP4/MOV), transcode only after
+    every remux failed. `{src}` and `{dst}` are filled in later.
+    """
+    suffix = suffix.lower()
+    plan = []
+    remux_suffix = ".mkv" if suffix in (".webm", ".mkv") else suffix
+    if ffmpeg:
+        plan.append(("remux with ffmpeg (stream copy, no re-encoding)",
+                     [ffmpeg, "-nostdin", "-v", "error", "-i", "{src}", "-map", "0:v:0", "-c", "copy", "{dst}"],
+                     remux_suffix))
+    if avconvert and suffix in APPLE_SUFFIXES:
+        plan.append(("remux with avconvert (passthrough, no re-encoding)",
+                     [avconvert, "--source", "{src}", "--preset", "PresetPassthrough", "--output", "{dst}"],
+                     suffix))
+    if ffmpeg:
+        plan.append(("transcode with ffmpeg to H.264 (re-encoded, CRF 16)",
+                     [ffmpeg, "-nostdin", "-v", "error", "-i", "{src}", "-map", "0:v:0", "-c:v", "libx264",
+                      "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "{dst}"], ".mp4"))
+    if avconvert and suffix in APPLE_SUFFIXES:
+        plan.append(("transcode with avconvert to H.264 (re-encoded, highest quality)",
+                     [avconvert, "--source", "{src}", "--preset", "PresetHighestQuality", "--output", "{dst}"], ".mov"))
+    return plan
+
+
+def prepare(folder: Path, original_name: str, *, ffmpeg: str | None = None, avconvert: str | None = None,
+            runner=subprocess.run) -> dict:
+    """Decide which file the analysis should read; make a remuxed copy if the original cannot be read.
+
+    Returns the 'preparation' record for recording_settings.json. Never touches the original.
+    """
+    folder = Path(folder)
+    original = folder / original_name
+    steps = []
+    check = check_video(original)
+    if check["decodable"] and check["timestamps_ok"]:
+        steps.append("OpenCV reads the original with valid timestamps; no preparation needed.")
+        return {"status": "ready", "analysis_file": original_name, "remuxed": False, "transcoded": False,
+                "steps": steps, "original_check": check, "message": "Video ready."}
+    steps.append(f"OpenCV check of the original failed: {check['reason']}")
+    for name, template, out_suffix in preparation_plan(original.suffix, ffmpeg, avconvert):
+        index = sum(1 for p in folder.glob("prepared*")) + 1
+        dst = folder / f"prepared-{index}{out_suffix}"
+        command = [str(original) if part == "{src}" else str(dst) if part == "{dst}" else part for part in template]
+        try:
+            completed = runner(command, capture_output=True, text=True, timeout=3600)
+            failed = completed.returncode != 0 or not dst.is_file()
+            detail = (completed.stderr or "").strip()[-300:]
+        except (OSError, subprocess.SubprocessError) as exc:
+            failed, detail = True, str(exc)
+        if failed:
+            steps.append(f"{name}: failed. {detail}".strip())
+            continue
+        after = check_video(dst)
+        if after["decodable"] and after["timestamps_ok"]:
+            os.chmod(dst, 0o444)
+            transcoded = name.startswith("transcode")
+            steps.append(f"{name}: OK, {dst.name} reads with valid timestamps. The original is kept unchanged.")
+            return {"status": "ready", "analysis_file": dst.name, "remuxed": not transcoded,
+                    "transcoded": transcoded, "steps": steps, "original_check": check,
+                    "prepared_sha256": file_sha256(dst), "prepared_bytes": dst.stat().st_size,
+                    "message": ("Video ready (re-encoded copy: pixel values differ slightly from the original)."
+                                if transcoded else "Video ready (repackaged copy, same video data).")}
+        steps.append(f"{name}: produced {dst.name}, but it still cannot be read ({after['reason']}).")
+    if check.get("codec") == "HEVC" and not check["decodable"]:
+        message = HEVC_ADVICE
+    elif original.suffix.lower() in (".webm", ".mkv") and not ffmpeg:
+        message = ("This WebM video could not be read and cannot be repackaged on this Mac without ffmpeg. "
+                   "Use the 'Use phone camera app' button instead.")
+    else:
+        message = ("This video could not be prepared for analysis. Record with the phone's camera app "
+                   "(on iPhone: Settings › Camera › Formats › Most Compatible) and upload again.")
+    steps.append(message)
+    return {"status": "failed", "analysis_file": None, "remuxed": False, "transcoded": False,
+            "steps": steps, "original_check": check, "message": message}
+
+
+# ------------------------------------------------------------------ recording_settings.json
+
+def read_settings(folder: Path) -> dict | None:
+    path = Path(folder) / SETTINGS_FILE
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def write_settings(folder: Path, settings: dict) -> None:
+    path = Path(folder) / SETTINGS_FILE
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(settings, indent=2, allow_nan=False) + "\n")
+    tmp.replace(path)
+
+
+def device_from_user_agent(user_agent: str) -> dict:
+    """What the browser says about the phone. Note: from iOS 26, Safari reports the OS as 18_6
+    in the user agent; the 'Version/' number then tracks the real iOS major version."""
+    ios = re.search(r"(?:iPhone|CPU) OS (\d+)_(\d+)(?:_(\d+))?", user_agent)
+    safari = re.search(r"Version/(\d+(?:\.\d+)*)", user_agent)
+    android = re.search(r"Android (\d+(?:\.\d+)*)", user_agent)
+    return {"user_agent": user_agent,
+            "platform": "iPhone" if "iPhone" in user_agent else "Android" if android else "other",
+            "ios_version_in_user_agent": ".".join(g for g in ios.groups() if g) if ios else None,
+            "safari_version": safari.group(1) if safari else None,
+            "android_version": android.group(1) if android else None}

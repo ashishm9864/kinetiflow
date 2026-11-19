@@ -16,6 +16,7 @@ import hmac
 import json
 import mimetypes
 import re
+import shutil
 import ssl
 import sys
 import threading
@@ -35,6 +36,11 @@ STATIC = HERE / "static"
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(HERE))
 import lan  # noqa: E402  (phone_capture/lan.py)
+import recording  # noqa: E402  (phone_capture/recording.py)
+
+RUN_ID = re.compile(r"[0-9a-f]{32}")
+RECORDING_METHODS = {"phone_camera_app": "Phone camera app (native)",
+                     "existing_video": "Existing video chosen on the phone"}
 
 MAX_UPLOAD_BYTES = 4 * 1024**3
 TOKEN_COOKIE = "kf_token"
@@ -58,6 +64,48 @@ class PilotServer(ThreadingHTTPServer):
         self.max_upload_bytes = int(max_upload_bytes)
         self.lan_info = lan_info            # set only in LAN mode
         self.https = False
+        self.preparing: set[str] = set()    # phone runs whose video is being checked/prepared
+
+    # ------------------------------------------------------------ phone runs
+
+    def run_folder(self, run_id: str) -> Path:
+        """Folder of a phone run (data/pilot_recordings/<id>/), checked to be one of ours."""
+        if not RUN_ID.fullmatch(run_id or ""):
+            raise ValueError("Unknown run.")
+        folder = self.output_root / run_id
+        if recording.read_settings(folder) is None:
+            raise ValueError("Unknown run.")
+        return folder
+
+    def start_preparation(self, run_id: str) -> None:
+        with self.lock:
+            if run_id in self.preparing:
+                return
+            self.preparing.add(run_id)
+        threading.Thread(target=self._prepare, args=(run_id,), daemon=True).start()
+
+    def _prepare(self, run_id: str) -> None:
+        folder = self.output_root / run_id
+        settings = recording.read_settings(folder)
+        try:
+            ffmpeg, avconvert = recording.find_ffmpeg(), shutil.which("avconvert")
+            prep = recording.prepare(folder, settings["original"]["file"], ffmpeg=ffmpeg, avconvert=avconvert)
+            original = recording.video_summary(folder / settings["original"]["file"], prep["original_check"])
+            settings["original"]["duration_s"] = original["duration_s"]
+            settings["original_video"] = original
+            if prep["analysis_file"] and prep["analysis_file"] != settings["original"]["file"]:
+                prepared = folder / prep["analysis_file"]
+                settings["prepared_video"] = recording.video_summary(prepared, recording.check_video(prepared))
+            prep["tools"] = {"ffmpeg": ffmpeg, "avconvert": avconvert}
+        except Exception as exc:  # report, never crash the server
+            prep = {"status": "failed", "analysis_file": None, "message": f"Preparation failed: {exc}",
+                    "steps": [f"Preparation failed: {exc}"]}
+        prep["finished_utc"] = recording.utc_now()
+        settings["preparation"] = prep
+        recording.write_settings(folder, settings)
+        print(f"Phone run {run_id[:8]}: {prep['message']}", flush=True)
+        with self.lock:
+            self.preparing.discard(run_id)
 
     def enable_https(self, cert: Path, key: Path) -> None:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -87,6 +135,13 @@ class PilotHandler(BaseHTTPRequestHandler):
         if isinstance(self.request, ssl.SSLSocket):
             self.request.do_handshake()
         super().setup()
+
+    def log_request(self, code="-", size="-"):
+        # The phone asks for progress every second; do not fill the terminal with those lines.
+        path = urlsplit(self.path).path
+        if str(code) == "200" and (path.startswith(("/api/m/runs/", "/jobs/", "/static/")) or path == "/api/ping"):
+            return
+        super().log_request(code, size)
 
     def end_headers(self):
         self.send_header("Referrer-Policy", "no-referrer")
@@ -192,7 +247,10 @@ class PilotHandler(BaseHTTPRequestHandler):
         if path == "/m":
             return self.phone_page()
         if path == "/api/ping":
-            return self.json_response({"ok": True, "https": self.server.https, "lan": self.server.lan_info is not None})
+            return self.json_response({"ok": True, "https": self.server.https, "lan": self.server.lan_info is not None,
+                                       "max_upload_bytes": self.server.max_upload_bytes})
+        if path.startswith("/api/m/runs/"):
+            return self.phone_run_status(path.removeprefix("/api/m/runs/"))
         if path == "/manifest.webmanifest":
             return self.manifest()
         if path.startswith("/static/"):
@@ -239,6 +297,8 @@ class PilotHandler(BaseHTTPRequestHandler):
                 return self.upload()
             if path == "/analyze":
                 return self.analyze()
+            if path == "/api/m/upload":
+                return self.phone_upload()
             self.json_response({"error": "Not found"}, 404)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             self.json_response({"error": str(exc)}, 400)
@@ -284,6 +344,46 @@ class PilotHandler(BaseHTTPRequestHandler):
         except Exception:
             target.unlink(missing_ok=True)
             raise
+
+    # ------------------------------------------------------------ phone app: native-camera upload (feature C)
+
+    def phone_upload(self):
+        """Save a video chosen or recorded on the phone as a new run, then prepare it in the background."""
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= self.server.max_upload_bytes:
+            raise ValueError(f"The video must contain data and be at most {self.server.max_upload_bytes / 1024**3:g} GiB.")
+        method = self.headers.get("X-Recording-Method", "")
+        if method not in RECORDING_METHODS:
+            raise ValueError("Unknown recording method.")
+        name = unquote(self.headers.get("X-Filename", ""))[:200]
+        run_id = uuid.uuid4().hex
+        folder = self.server.output_root / run_id
+        saved = recording.save_original(self.rfile.read, length, folder, Path(name).suffix.lower())
+        settings = {
+            "schema": "kinetiflow-phone-recording-settings-1",
+            "run_folder": run_id,
+            "recording_method": method,
+            "recording_method_text": RECORDING_METHODS[method],
+            "label": None,
+            "uploaded_utc": recording.utc_now(),
+            "uploaded_file_name": name,
+            "original": {**saved, "read_only": True, "duration_s": None},
+            "device": recording.device_from_user_agent(self.headers.get("User-Agent", "")),
+            "preparation": {"status": "preparing"},
+        }
+        recording.write_settings(folder, settings)
+        self.server.start_preparation(run_id)
+        self.json_response({"run_id": run_id, "bytes": saved["bytes"], "sha256": saved["sha256"]})
+
+    def phone_run_status(self, run_id: str):
+        try:
+            folder = self.server.run_folder(run_id)
+        except ValueError as exc:
+            return self.json_response({"error": str(exc)}, 404)
+        settings = recording.read_settings(folder)
+        if settings["preparation"].get("status") == "preparing":
+            self.server.start_preparation(run_id)     # resumes if the server was restarted meanwhile
+        self.json_response(settings)
 
     def analyze(self):
         length = int(self.headers.get("Content-Length", "0"))

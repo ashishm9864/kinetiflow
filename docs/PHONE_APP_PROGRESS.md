@@ -10,9 +10,9 @@ decisions below and this file, then carry on from "Next".
 | 1. Progress file | done | housekeeping commit | this file |
 | 1. Git | done | `7fd0b6e` | NS1 changes were already committed with the brief's message; `phone-app` = `ns1-series` = `7fd0b6e` |
 | 2. Application-time check | done; decisions applied | housekeeping commit | `docs/recheck_apptime/`, `docs/PAPER_ERRATA_2026-11-19.md`, `docs/DATA_PROVENANCE.md` |
-| Housekeeping | in progress | — | brief moved to `docs/`, plan notes to `docs/ai_log/` |
-| A. LAN mode + token | not started | — | |
-| C. Native-camera path | not started | — | |
+| Housekeeping | done | `065fc59` | brief moved to `docs/`, plan notes to `docs/ai_log/` |
+| A. LAN mode + token | done (Mac-side tests); **phone test pending** | `428b833` | HTTPS needs `mkcert -install` (user) |
+| C. Native-camera path | done (Mac-side tests); **phone test pending** | see git log ("Phone app C") | avconvert remux path tested; ffmpeg path needs Rosetta |
 | D. Regions on the phone | not started | — | |
 | E. Analysis and result | not started | — | |
 | B. In-app recorder | not started | — | stop by the evening of 20 Nov if not passing |
@@ -67,10 +67,28 @@ Check with `git diff 7fd0b6e -- <those files>` before every commit.
   1.91 DN, control 6.8 to 20.0 DN, limit of blank 4.916 DN; without KF-007 2.174 DN.
   Errata, provenance and AI-log line written.
 
+- 2026-11-19: housekeeping committed (`065fc59`, tests 191 passed).
+- 2026-11-19: qrcode 8.2 installed into `.venv-review` with `uv pip` (the venv has no pip).
+  mkcert v1.4.4 arm64 downloaded from the official GitHub release over HTTPS and installed as
+  `~/.local/bin/mkcert`. No checksum is published for it; checked: size 5,174,450 bytes matches
+  the GitHub API, Mach-O arm64, built with Go 1.18 from module `filippo.io/mkcert`, `-version`
+  prints v1.4.4; SHA-256 `c8af0df44bce04359794dad8ea28d750437411d632748049d08644ffb66a60c6`.
+- 2026-11-19: feature A committed (`428b833`, tests 201 passed). ffmpeg still fails
+  ("Bad CPU type"): Rosetta not installed yet.
+- 2026-11-19: feature C: `phone_capture/recording.py`, `/api/m/upload`, `/api/m/runs/<id>`,
+  phone upload screen. OpenCV here reads VP8/VP9 WebM with timestamps directly (synthetic
+  files); a real browser WebM still has to be checked on Android. Real phone MP4 (KF-003's
+  video, 65 s) uploaded through the phone route: ready without remux, read-only, duration from
+  avmediainfo. Tests 209 passed.
+- Brief correction (minor): from iOS 26, Safari's user agent reports the OS as 18_6, so "the
+  exact iOS version from the user agent" is not available; `recording_settings.json` stores the
+  user agent, the reported OS token and Safari's `Version/` (which tracks the iOS major version).
+
 ## Next
 
-- Housekeeping commit (tests first), then feature A.
+- After the phone test: feature D (regions on the phone), then E.
 
 ## Waiting on you
 
-- Nothing right now.
+- One-time Mac setup (Rosetta, `mkcert -install`), certificate on the iPhone, and phone test 1
+  (steps in the chat message of 19 Nov).

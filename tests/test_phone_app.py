@@ -186,3 +186,157 @@ def test_https_serving_with_a_certificate():
             # The server keeps working after a failed plain-HTTP attempt.
             with urlopen(url + "/api/ping?t=" + TOKEN, context=context) as response:
                 assert response.status == 200
+
+
+# ------------------------------------------------------------------ C: native-camera upload and preparation
+
+recording = server_module.recording
+
+
+def make_video(path: Path, frames: int = 40, fps: int = 10, size=(160, 120), fourcc="avc1") -> Path:
+    import cv2
+    import numpy as np
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*fourcc), fps, size)
+    assert writer.isOpened()
+    for i in range(frames):
+        frame = np.full((size[1], size[0], 3), 200, dtype=np.uint8)
+        frame[20:30, 20:60] = max(60, 200 - 3 * i)      # a test line that darkens
+        frame[50:60, 20:60] = 90                          # a control line
+        frame[80:110, 100:150] = 128                      # a grey patch
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+def wait_for_preparation(url, run_id, token=TOKEN, timeout=30):
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        code, _, body = status(f"{url}/api/m/runs/{run_id}", headers={"X-KinetiFlow-Token": token})
+        settings = json.loads(body)
+        assert code == 200, settings
+        if settings["preparation"]["status"] != "preparing":
+            return settings
+        time.sleep(0.1)
+    raise AssertionError("preparation did not finish")
+
+
+def phone_upload(url, data: bytes, name="IMG_0001.MOV", method="phone_camera_app", token=TOKEN, ua=None):
+    headers = {"X-Filename": name, "X-Recording-Method": method, "X-KinetiFlow-Token": token}
+    if ua:
+        headers["User-Agent"] = ua
+    return status(url + "/api/m/upload", data=data, method="POST", headers=headers)
+
+
+IPHONE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 "
+             "(KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1")
+
+
+def test_phone_upload_keeps_original_read_only_with_fingerprint():
+    import hashlib
+    import os
+    with lan_server() as (url, temp):
+        video = make_video(temp / "clip.mp4").read_bytes()
+        code, _, body = phone_upload(url, video, name="clip.mp4", ua=IPHONE_UA)
+        assert code == 200, body
+        run_id = json.loads(body)["run_id"]
+        settings = wait_for_preparation(url, run_id)
+        folder = temp / "runs" / run_id
+        original = folder / settings["original"]["file"]
+        assert settings["preparation"]["status"] == "ready"
+        assert settings["preparation"]["analysis_file"] == "original.mp4"      # no remux needed
+        assert settings["preparation"]["remuxed"] is False
+        assert settings["original"]["sha256"] == hashlib.sha256(video).hexdigest()
+        assert settings["original"]["bytes"] == len(video) == original.stat().st_size
+        assert settings["original"]["duration_s"] == pytest.approx(4.0, abs=0.2)
+        assert os.stat(original).st_mode & 0o222 == 0                          # read-only
+        assert settings["recording_method"] == "phone_camera_app"
+        assert settings["device"]["platform"] == "iPhone"
+        assert settings["device"]["safari_version"] == "26.1"
+        assert settings["original_video"]["width"] == 160
+
+
+def test_phone_upload_rejects_non_video_and_leaves_nothing_behind():
+    with lan_server() as (url, temp):
+        code, _, body = phone_upload(url, b"hello, not a video at all", name="notes.txt")
+        assert code == 400 and b"does not look like a video" in body
+        assert list((temp / "runs").iterdir()) == []
+        assert phone_upload(url, b"x" * 100, method="something-else")[0] == 400
+
+
+def test_interrupted_upload_removes_the_partial_file():
+    import socket
+    import time
+    with lan_server() as (url, temp):
+        port = int(url.rsplit(":", 1)[1])
+        with socket.create_connection(("127.0.0.1", port)) as raw:
+            raw.sendall((f"POST /api/m/upload HTTP/1.1\r\nHost: x\r\nContent-Length: 5000000\r\n"
+                         f"X-Filename: a.mp4\r\nX-Recording-Method: phone_camera_app\r\n"
+                         f"X-KinetiFlow-Token: {TOKEN}\r\n\r\n").encode() + b"\x00\x00\x00\x18ftypmp42" + b"0" * 2000)
+            raw.shutdown(socket.SHUT_WR)          # the phone lost Wi-Fi mid-upload
+            raw.recv(4096)
+        time.sleep(0.2)
+        assert list((temp / "runs").iterdir()) == []
+
+
+def test_suffix_is_sniffed_when_the_name_has_none():
+    assert recording.sniff_suffix(b"\x00\x00\x00\x18ftypmp42abcd") == ".mp4"
+    assert recording.sniff_suffix(b"\x00\x00\x00\x14ftypqt  abcd") == ".mov"
+    assert recording.sniff_suffix(b"\x1a\x45\xdf\xa3abcdefgh") == ".webm"
+    assert recording.sniff_suffix(b"plain text file") is None
+
+
+def test_preparation_plan_prefers_remux_and_only_then_transcodes():
+    names = lambda plan: [step[0].split(" (")[0] for step in plan]
+    assert names(recording.preparation_plan(".mov", "ffmpeg", "avconvert")) == [
+        "remux with ffmpeg", "remux with avconvert", "transcode with ffmpeg to H.264", "transcode with avconvert to H.264"]
+    assert names(recording.preparation_plan(".mp4", None, "avconvert")) == [
+        "remux with avconvert", "transcode with avconvert to H.264"]
+    assert recording.preparation_plan(".webm", None, "avconvert") == []          # avconvert cannot read WebM
+    assert recording.preparation_plan(".webm", "ffmpeg", None)[0][2] == ".mkv"
+
+
+def test_prepare_remuxes_a_copy_and_never_touches_the_original():
+    import hashlib
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        good = make_video(folder / "good.mp4")
+        (folder / "original.mov").write_bytes(b"\x00\x00\x00\x14ftypqt  " + b"broken" * 100)
+        before = hashlib.sha256((folder / "original.mov").read_bytes()).hexdigest()
+        calls = []
+
+        def fake_runner(command, **kwargs):          # stands in for ffmpeg/avconvert
+            calls.append(command[0])
+            if command[0] == "avconvert" and "PresetPassthrough" in command:
+                shutil.copyfile(good, command[command.index("--output") + 1])
+                return subprocess.CompletedProcess(command, 0, "", "")
+            return subprocess.CompletedProcess(command, 1, "", "simulated failure")
+
+        prep = recording.prepare(folder, "original.mov", ffmpeg="ffmpeg", avconvert="avconvert", runner=fake_runner)
+        assert prep["status"] == "ready" and prep["remuxed"] and not prep["transcoded"]
+        assert prep["analysis_file"].startswith("prepared-") and calls == ["ffmpeg", "avconvert"]
+        assert hashlib.sha256((folder / "original.mov").read_bytes()).hexdigest() == before
+        assert any("failed" in step for step in prep["steps"])                  # the ffmpeg attempt is logged
+
+        nothing_works = recording.prepare(folder, "original.mov", ffmpeg=None, avconvert=None, runner=fake_runner)
+        assert nothing_works["status"] == "failed" and nothing_works["message"]
+
+
+@pytest.mark.skipif(shutil.which("avconvert") is None, reason="macOS avconvert not available")
+def test_avconvert_passthrough_copy_is_readable():
+    with tempfile.TemporaryDirectory() as temp:
+        source = make_video(Path(temp) / "clip.mp4")
+        name, template, suffix = recording.preparation_plan(".mp4", None, shutil.which("avconvert"))[0]
+        out = Path(temp) / ("copy" + suffix)
+        command = [str(source) if p == "{src}" else str(out) if p == "{dst}" else p for p in template]
+        subprocess.run(command, check=True, capture_output=True, timeout=120)
+        check = recording.check_video(out)
+        assert check["decodable"] and check["timestamps_ok"]
+
+
+def test_user_agent_parsing():
+    iphone = recording.device_from_user_agent(IPHONE_UA)
+    assert iphone["ios_version_in_user_agent"] == "18.6" and iphone["safari_version"] == "26.1"
+    android = recording.device_from_user_agent(
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36")
+    assert android["platform"] == "Android" and android["android_version"] == "14"

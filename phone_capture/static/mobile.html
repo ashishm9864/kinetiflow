@@ -20,6 +20,16 @@
 <section id="screen-home" class="screen">
   <div id="connection" class="card note" role="status">Connecting to the Mac…</div>
 
+  <div class="card stack" id="new-run">
+    <h2>New recording</h2>
+    <label class="button" for="pick-camera">Use phone camera app</label>
+    <input id="pick-camera" class="file-input" type="file" accept="video/*" capture="environment">
+    <label class="button secondary" for="pick-existing">Choose existing video</label>
+    <input id="pick-existing" class="file-input" type="file" accept="video/*">
+    <p class="small"><b>Back up every recording</b> to a second place (Google Drive or an external
+      drive) today. The Mac keeps a read-only copy, but that is not a backup.</p>
+  </div>
+
   <details class="card" id="phone-details">
     <summary>This phone</summary>
     <ul id="capabilities" class="checks"></ul>
@@ -36,6 +46,35 @@
     <p><b>Android:</b> Settings › Security › Encryption &amp; credentials › Install a certificate ›
       CA certificate, and choose the downloaded rootCA.pem. Menu names vary by maker.</p>
   </details>
+</section>
+
+<section id="screen-upload" class="screen hidden">
+  <div class="card stack">
+    <h2>Sending the video to the Mac</h2>
+    <div id="upload-name" class="small"></div>
+    <progress id="upload-progress" max="1" value="0"></progress>
+    <div id="upload-text" class="small" role="status">Starting…</div>
+    <p class="small">Keep this screen open until the upload finishes.</p>
+    <button id="upload-cancel" class="secondary">Cancel</button>
+  </div>
+  <div id="upload-error" class="card note bad hidden"></div>
+  <div class="row hidden" id="upload-retry-row">
+    <button id="upload-retry">Retry</button><button id="upload-back" class="secondary">Back</button>
+  </div>
+</section>
+
+<section id="screen-prepared" class="screen hidden">
+  <div id="prep-status" class="card note" role="status">Checking the video on the Mac…</div>
+  <div class="card hidden" id="prep-details">
+    <h2>Video received</h2>
+    <ul id="prep-facts" class="checks"></ul>
+    <details><summary class="small">What the Mac did</summary><ol id="prep-steps" class="small"></ol></details>
+    <p class="small"><b>Back up this recording today</b> (Google Drive or an external drive).</p>
+  </div>
+  <div class="stack">
+    <button id="prep-next" class="hidden">Next: mark the regions</button>
+    <button id="prep-home" class="secondary">Back to start</button>
+  </div>
 </section>
 
 </main>
