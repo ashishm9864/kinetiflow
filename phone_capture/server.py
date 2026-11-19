@@ -2,42 +2,179 @@
 
 The phone records with Apple's Camera app. Python and image analysis run on the
 Mac; this server does not make a disease call or invoke an hCG checkpoint.
+
+Default: `server.py --open` serves the Mac page on 127.0.0.1 over HTTP only.
+`server.py --lan` also serves the phone app to phones on the same Wi-Fi: it listens
+on all addresses, requires the access token on every request, and uses HTTPS when
+mkcert is set up (see phone_capture/PHONE_APP.md).
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import hmac
 import json
 import mimetypes
 import re
+import ssl
 import sys
 import threading
 import uuid
 import webbrowser
 import zipfile
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import cv2
 
 ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+STATIC = HERE / "static"
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(HERE))
+import lan  # noqa: E402  (phone_capture/lan.py)
+
 MAX_UPLOAD_BYTES = 4 * 1024**3
+TOKEN_COOKIE = "kf_token"
+TOKEN_HEADER = "X-KinetiFlow-Token"
+STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml"}
 
 
 class PilotServer(ThreadingHTTPServer):
-    def __init__(self, address, output_root: Path):
+    daemon_threads = True
+
+    def __init__(self, address, output_root: Path, *, token: str | None = None,
+                 max_upload_bytes: int = MAX_UPLOAD_BYTES, lan_info: dict | None = None):
         super().__init__(address, PilotHandler)
         self.output_root = output_root.resolve()
         self.output_root.mkdir(parents=True, exist_ok=True)
         self.uploads: dict[str, Path] = {}
         self.jobs: dict[str, dict] = {}
         self.lock = threading.Lock()
+        self.token = token                  # None = no token needed (default 127.0.0.1 mode)
+        self.max_upload_bytes = int(max_upload_bytes)
+        self.lan_info = lan_info            # set only in LAN mode
+        self.https = False
+
+    def enable_https(self, cert: Path, key: Path) -> None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(str(cert), str(key))
+        # The handshake runs later in each connection's own thread (PilotHandler.setup),
+        # so one slow phone cannot block the others.
+        self.socket = context.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
+        self.https = True
+
+    def handle_error(self, request, client_address):
+        error = sys.exc_info()[1]
+        if isinstance(error, (ssl.SSLError, ConnectionError, TimeoutError)):
+            # Typical causes: a phone that does not trust the certificate yet, or a dropped Wi-Fi link.
+            print(f"Connection from {client_address[0]} closed: {type(error).__name__}", flush=True)
+            return
+        super().handle_error(request, client_address)
 
 
 class PilotHandler(BaseHTTPRequestHandler):
     server: PilotServer
+    timeout = 300            # seconds a silent connection may stay open
+    _cookie_to_set: str | None = None
+
+    def setup(self):
+        self.request.settimeout(self.timeout)
+        if isinstance(self.request, ssl.SSLSocket):
+            self.request.do_handshake()
+        super().setup()
+
+    def end_headers(self):
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if self._cookie_to_set:
+            self.send_header("Set-Cookie", self._cookie_to_set)
+            self._cookie_to_set = None
+        super().end_headers()
+
+    # ------------------------------------------------------------ access token (LAN mode)
+
+    def authorized(self) -> bool:
+        """In LAN mode every request must carry the token: in the URL (?t=), a header or a cookie."""
+        expected = self.server.token
+        if expected is None:
+            return True
+        from_url = parse_qs(urlsplit(self.path).query).get("t", [""])[0]
+        cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        candidates = [from_url, self.headers.get(TOKEN_HEADER, ""),
+                      cookie[TOKEN_COOKIE].value if TOKEN_COOKIE in cookie else ""]
+        if not any(c and hmac.compare_digest(c.encode(), expected.encode()) for c in candidates):
+            return False
+        if from_url:
+            # Remember the token so later requests from this browser do not need it in the URL.
+            secure = "; Secure" if self.server.https else ""
+            self._cookie_to_set = (f"{TOKEN_COOKIE}={expected}; Path=/; Max-Age=31536000; "
+                                   f"HttpOnly; SameSite=Lax{secure}")
+        return True
+
+    def forbidden(self):
+        path = urlsplit(self.path).path
+        if self.command == "GET" and path in ("/", "/m"):
+            self.send_bytes(b"<!doctype html><meta name=viewport content='width=device-width'>"
+                            b"<title>KinetiFlow</title><p style='font:16px sans-serif;margin:24px'>"
+                            b"Access link missing or out of date. Scan the QR code shown on the Mac again.</p>",
+                            "text/html; charset=utf-8", status=403)
+        else:
+            self.json_response({"error": "Access token missing or wrong. Scan the QR code on the Mac again."}, 403)
+
+    # ------------------------------------------------------------ responses
+
+    def send_bytes(self, payload: bytes, content_type: str, status=200, headers: dict | None = None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-cache")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def token_query(self) -> str:
+        return f"?t={self.server.token}" if self.server.token else ""
+
+    def phone_page(self):
+        html = (STATIC / "mobile.html").read_text().replace("__TOKEN_QUERY__", self.token_query())
+        self.send_bytes(html.encode(), "text/html; charset=utf-8")
+
+    def manifest(self):
+        # The token is part of every URL here because browsers fetch the manifest and icons
+        # without cookies, and a home-screen app starts with its own empty cookie store.
+        q = self.token_query()
+        manifest = {"name": "KinetiFlow phone reader", "short_name": "KinetiFlow",
+                    "start_url": "/m" + q, "scope": "/", "display": "standalone",
+                    "orientation": "portrait", "background_color": "#ffffff", "theme_color": "#4e4e4e",
+                    "icons": [{"src": f"/static/icon-{size}.png{q}", "sizes": f"{size}x{size}",
+                               "type": "image/png"} for size in (192, 512)]}
+        self.send_bytes(json.dumps(manifest).encode(), "application/manifest+json")
+
+    def static_file(self, name: str):
+        candidate = (STATIC / name).resolve()
+        if candidate.parent != STATIC or candidate.suffix not in STATIC_TYPES or not candidate.is_file():
+            self.json_response({"error": "Not found"}, 404)
+            return
+        self.send_bytes(candidate.read_bytes(), STATIC_TYPES[candidate.suffix])
+
+    def ca_certificate(self):
+        """Serve mkcert's public CA certificate (rootCA.pem) so a phone can install it. Never the key."""
+        path = (self.server.lan_info or {}).get("ca_path")
+        if not path:
+            self.json_response({"error": "HTTPS is not set up, so there is no certificate to install."}, 404)
+            return
+        payload = Path(path).read_bytes()
+        if b"PRIVATE KEY" in payload:
+            self.json_response({"error": "Refusing to serve a file that contains a private key."}, 500)
+            return
+        self.send_bytes(payload, "application/x-x509-ca-cert",
+                        headers={"Content-Disposition": 'attachment; filename="rootCA.pem"'})
 
     def json_response(self, value, status=200):
         payload = json.dumps(value, allow_nan=False).encode()
@@ -49,7 +186,22 @@ class PilotHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self):
+        if not self.authorized():
+            return self.forbidden()
         path = urlsplit(self.path).path
+        if path == "/m":
+            return self.phone_page()
+        if path == "/api/ping":
+            return self.json_response({"ok": True, "https": self.server.https, "lan": self.server.lan_info is not None})
+        if path == "/manifest.webmanifest":
+            return self.manifest()
+        if path.startswith("/static/"):
+            return self.static_file(path.removeprefix("/static/"))
+        if path == "/lan-info" and self.server.lan_info:
+            info = {key: value for key, value in self.server.lan_info.items() if key != "ca_path"}
+            return self.json_response({**info, "certificate_available": bool(self.server.lan_info.get("ca_path"))})
+        if path == "/ca" and self.server.lan_info:
+            return self.ca_certificate()
         if path == "/":
             payload = (Path(__file__).parent / "index.html").read_bytes()
             self.send_response(200)
@@ -79,6 +231,8 @@ class PilotHandler(BaseHTTPRequestHandler):
         self.json_response({"error": "Not found"}, 404)
 
     def do_POST(self):
+        if not self.authorized():
+            return self.forbidden()
         try:
             path = urlsplit(self.path).path
             if path == "/upload":
@@ -94,8 +248,9 @@ class PilotHandler(BaseHTTPRequestHandler):
         suffix = Path(unquote(self.headers.get("X-Filename", "recording.mov"))).suffix.lower()
         if suffix not in {".mp4", ".mov", ".m4v", ".avi"}:
             raise ValueError("Choose an original MOV, MP4, M4V or AVI recording.")
-        if not 0 < length <= MAX_UPLOAD_BYTES:
-            raise ValueError("Recording must contain data and be at most 4 GiB.")
+        if not 0 < length <= self.server.max_upload_bytes:
+            raise ValueError(f"Recording must contain data and be at most "
+                             f"{self.server.max_upload_bytes / 1024**3:g} GiB.")
         upload_id = uuid.uuid4().hex
         target_dir = self.server.output_root / upload_id
         target_dir.mkdir()
@@ -183,18 +338,86 @@ class PilotHandler(BaseHTTPRequestHandler):
         self.json_response({"job_id": job_id}, 202)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="127.0.0.1", help="Use 0.0.0.0 only on your trusted local Wi-Fi for iPhone access.")
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--host", default=None,
+                        help="Default 127.0.0.1. Use 0.0.0.0 only on your trusted local Wi-Fi for iPhone access "
+                             "(prefer --lan, which also requires the access token).")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--output", type=Path, default=ROOT / "data" / "pilot_recordings")
     parser.add_argument("--open", action="store_true", help="Open the local Mac interface after the server starts")
-    args = parser.parse_args()
-    server = PilotServer((args.host, args.port), args.output)
-    print(f"KinetiFlow analytical pilot: http://{args.host}:{args.port}", flush=True)
-    print("Record in the iPhone Camera app; analysis runs on this Mac. Press Control-C to stop.", flush=True)
+    parser.add_argument("--lan", action="store_true",
+                        help="Serve the phone app on this Wi-Fi: all addresses, access token required, HTTPS if set up")
+    parser.add_argument("--http", action="store_true",
+                        help="With --lan: plain HTTP (phone camera app only; in-app recording needs HTTPS)")
+    parser.add_argument("--lan-ip", help="With --lan: use this address instead of detecting it")
+    parser.add_argument("--new-token", action="store_true",
+                        help="Replace the access token; old links and home-screen icons stop working")
+    parser.add_argument("--max-upload-gb", type=float, default=MAX_UPLOAD_BYTES / 1024**3,
+                        help="Largest recording accepted, in GiB (default 4)")
+    args = parser.parse_args(argv)
+    if args.lan and args.host is not None:
+        parser.error("--lan chooses the address itself; do not combine it with --host")
+    if (args.http or args.lan_ip) and not args.lan:
+        parser.error("--http and --lan-ip only apply together with --lan")
+    if not args.max_upload_gb > 0:
+        parser.error("--max-upload-gb must be positive")
+    return args
+
+
+def make_server(args, lan_dir: Path = lan.LAN_DIR):
+    """Build the server from the command-line options. Returns (server, phone_url, mac_url).
+
+    Without --lan nothing changes from the original tool: 127.0.0.1, plain HTTP, no token.
+    """
+    max_bytes = int(args.max_upload_gb * 1024**3)
+    if not args.lan:
+        server = PilotServer((args.host or "127.0.0.1", args.port), args.output, max_upload_bytes=max_bytes)
+        return server, None, f"http://127.0.0.1:{server.server_port}"
+    ip = args.lan_ip or lan.detect_lan_ip()
+    if not ip or not lan.is_lan_address(ip):
+        raise SystemExit("No Wi-Fi address found. Join the phone's hotspot (or the shared Wi-Fi) on this Mac "
+                         "and try again, or give the address with --lan-ip.")
+    token = lan.load_or_create_token(lan_dir, rotate=args.new_token)
+    cert = key = ca = None
+    if not args.http:
+        try:
+            cert, key, ca = lan.ensure_certificate(ip, lan_dir)
+        except lan.HttpsNotReady as exc:
+            raise SystemExit(f"HTTPS is not ready: {exc}\nEither finish the one-time setup in "
+                             "phone_capture/PHONE_APP.md, or run with --lan --http (phone camera app only).")
+    scheme = "http" if args.http else "https"
+    phone_url = f"{scheme}://{ip}:{args.port}/m?t={token}"
+    lan_info = {"phone_url": phone_url, "https": not args.http, "address": ip,
+                "max_upload_gb": args.max_upload_gb, "qr_svg": lan.qr_svg(phone_url),
+                "ca_path": str(ca) if ca else None}
+    server = PilotServer(("0.0.0.0", args.port), args.output, token=token,
+                         max_upload_bytes=max_bytes, lan_info=lan_info)
+    if cert:
+        server.enable_https(cert, key)
+    return server, phone_url, f"{scheme}://127.0.0.1:{server.server_port}/?t={token}"
+
+
+def main():
+    args = parse_args()
+    if args.new_token and not args.lan:
+        lan.load_or_create_token(rotate=True)
+        print("Access token replaced. Old phone links and home-screen icons no longer work.", flush=True)
+    server, phone_url, mac_url = make_server(args)
+    if phone_url is None:
+        print(f"KinetiFlow analytical pilot: http://{server.server_address[0]}:{server.server_port}", flush=True)
+        print("Record in the iPhone Camera app; analysis runs on this Mac. Press Control-C to stop.", flush=True)
+    else:
+        print("KinetiFlow phone app (LAN mode). Phone and Mac must be on the same Wi-Fi.", flush=True)
+        print(f"Phone: scan this QR code, or open {phone_url}", flush=True)
+        print(lan.qr_text(phone_url) or "(Install the qrcode package to show a QR code here.)", flush=True)
+        if not server.https:
+            print("Plain HTTP: use the phone's own camera app. In-app recording needs HTTPS.", flush=True)
+        print(f"Mac page: {mac_url}", flush=True)
+        print("If the Mac's address changes (another network), restart this and scan the new QR code. "
+              "Press Control-C to stop.", flush=True)
     if args.open:
-        threading.Timer(0.5, lambda: webbrowser.open(f"http://127.0.0.1:{server.server_port}")).start()
+        threading.Timer(0.5, lambda: webbrowser.open(mac_url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

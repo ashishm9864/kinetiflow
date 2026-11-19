@@ -28,3 +28,9 @@ data/ns1/**/manifest_template.csv
 !data/geometry.csv
 !data/ns1/
 !data/ns1_key/
+
+# Phone app (LAN mode): token, HTTPS certificates and keys, runtime state. Never commit these.
+phone_capture/.lan/
+data/phone_app/
+*.pem
+*-key.pem

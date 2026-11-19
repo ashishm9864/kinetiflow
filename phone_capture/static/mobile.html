@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="KinetiFlow">
+<meta name="theme-color" content="#4e4e4e">
+<title>KinetiFlow</title>
+<!-- The server fills in the access token on the next lines (LAN mode); browsers fetch these without cookies. -->
+<link rel="manifest" href="/manifest.webmanifest__TOKEN_QUERY__">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png__TOKEN_QUERY__">
+<link rel="stylesheet" href="/static/mobile.css__TOKEN_QUERY__">
+</head>
+<body>
+<header class="bar"><h1>KinetiFlow</h1><span class="tag">Research pilot</span></header>
+<main>
+
+<section id="screen-home" class="screen">
+  <div id="connection" class="card note" role="status">Connecting to the Mac…</div>
+
+  <details class="card" id="phone-details">
+    <summary>This phone</summary>
+    <ul id="capabilities" class="checks"></ul>
+  </details>
+
+  <details class="card">
+    <summary>Install the certificate (one time per phone)</summary>
+    <p>Needed for the home-screen app and for recording inside the app. The certificate only
+      makes this phone trust this Mac's own server.</p>
+    <p><a id="ca-link" class="button secondary" href="/ca">Download certificate</a></p>
+    <p><b>iPhone:</b> after downloading, open Settings › General › VPN &amp; Device Management,
+      tap the KinetiFlow/mkcert profile and Install. Then Settings › General › About ›
+      Certificate Trust Settings and switch on full trust for it.</p>
+    <p><b>Android:</b> Settings › Security › Encryption &amp; credentials › Install a certificate ›
+      CA certificate, and choose the downloaded rootCA.pem. Menu names vary by maker.</p>
+  </details>
+</section>
+
+</main>
+<footer class="disclaimer">Research prototype. Not a diagnostic test. Forecasting models are validated only on simulated data.</footer>
+<script src="/static/mobile.js__TOKEN_QUERY__"></script>
+</body>
+</html>

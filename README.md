@@ -42,7 +42,7 @@ Then open `http://127.0.0.1:8765/` on the Mac.
 
 Results are also saved under `data/pilot_recordings/`. The server is a local, unauthenticated utility; do not expose it to the internet.
 
-Full operator guide: [phone_capture/README.md](phone_capture/README.md). Batch calibration of recorded runs: [docs/PILOT_BATCH.md](docs/PILOT_BATCH.md).
+Full operator guide: [phone_capture/README.md](phone_capture/README.md). Phone app (record and see results on the phone over the local Wi-Fi): [phone_capture/PHONE_APP.md](phone_capture/PHONE_APP.md). Batch calibration of recorded runs: [docs/PILOT_BATCH.md](docs/PILOT_BATCH.md).
 
 ## Endpoint-forecasting research system
 
