@@ -24,6 +24,17 @@
       "control_min_contrast_dn": null,
       "record_until_s": 1220,
       "source": "Pilot convention (team decision, 19 Nov 2026): endpoint 20:00 after application, window 1195-1205 s, early window the first 60 s."
+    },
+    {
+      "id": "demo_40s",
+      "label": "Live demo only: endpoint 40 s (not a study protocol)",
+      "endpoint_s": 40,
+      "early_window_s": 15,
+      "sample_hz": 1,
+      "max_grey_drift_dn": 3,
+      "control_min_contrast_dn": null,
+      "record_until_s": 50,
+      "source": "For showing the whole flow at the fair with a 1-minute recording. Not for study data."
     }
   ],
   "study_quality": {
@@ -37,7 +48,12 @@
     "height": 1080,
     "frame_rate": 30,
     "video_bits_per_second": 15000000,
-    "mime_types": ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"],
+    "mime_types": [
+      "video/mp4;codecs=avc1",
+      "video/mp4",
+      "video/webm;codecs=vp9",
+      "video/webm"
+    ],
     "chunk_s": 5,
     "settle_s": 3,
     "torch": false,

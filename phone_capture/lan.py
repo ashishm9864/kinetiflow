@@ -58,10 +58,17 @@ def detect_lan_ip() -> str | None:
                 return address
         except OSError:
             pass
+    found = interface_addresses()
+    found.sort(key=lambda item: item[0] != "en0")
+    return found[0][1] if found else None
+
+
+def interface_addresses() -> list[tuple[str, str]]:
+    """(interface, address) for every private IPv4 address this Mac has right now (from ifconfig)."""
     try:
         listing = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
-        return None
+        return []
     found: list[tuple[str, str]] = []
     interface = ""
     for line in listing.splitlines():
@@ -70,8 +77,23 @@ def detect_lan_ip() -> str | None:
         match = re.search(r"\binet (\d+\.\d+\.\d+\.\d+)", line)
         if match and is_lan_address(match.group(1)):
             found.append((interface, match.group(1)))
-    found.sort(key=lambda item: item[0] != "en0")
-    return found[0][1] if found else None
+    return found
+
+
+def network_status(qr_address: str, addresses: list[str] | None = None) -> dict:
+    """Is the address in the QR code still this Mac's? 'ok', 'changed' (another address now) or 'offline'."""
+    if addresses is None:
+        addresses = [address for _, address in interface_addresses()]
+    if qr_address in addresses:
+        return {"status": "ok", "qr_address": qr_address, "addresses": addresses}
+    if not addresses:
+        return {"status": "offline", "qr_address": qr_address, "addresses": [],
+                "message": "This Mac is not connected to any network. Join the phone's hotspot (Wi-Fi menu); "
+                           "phones cannot reach the Mac until then."}
+    return {"status": "changed", "qr_address": qr_address, "addresses": addresses,
+            "message": f"The Mac's address changed from {qr_address} to {', '.join(addresses)} (another network?). "
+                       "The QR code and the home-screen icon now point to the old address: stop the server "
+                       "(Control-C in its window) and start it again, then scan the new QR code."}
 
 
 # ---------------------------------------------------------------- access token

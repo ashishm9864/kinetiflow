@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import errno
 import hmac
 import json
 import math
@@ -23,6 +24,7 @@ import shutil
 import ssl
 import sys
 import threading
+import time
 import uuid
 import webbrowser
 import zipfile
@@ -460,7 +462,8 @@ class PilotHandler(BaseHTTPRequestHandler):
             return self.static_file(path.removeprefix("/static/"))
         if path == "/lan-info" and self.server.lan_info:
             info = {key: value for key, value in self.server.lan_info.items() if key != "ca_path"}
-            return self.json_response({**info, "certificate_available": bool(self.server.lan_info.get("ca_path"))})
+            return self.json_response({**info, "certificate_available": bool(self.server.lan_info.get("ca_path")),
+                                       "network": lan.network_status(self.server.lan_info["address"])})
         if path == "/ca" and self.server.lan_info:
             return self.ca_certificate()
         if path == "/":
@@ -814,12 +817,30 @@ def make_server(args, lan_dir: Path = lan.LAN_DIR):
     return server, phone_url, f"{scheme}://127.0.0.1:{server.server_port}/?t={token}"
 
 
+def watch_network(address: str, every_s: float = 15.0) -> None:
+    """LAN mode: say in the terminal when the Mac leaves the network or its address changes."""
+    last = "ok"
+    while True:
+        time.sleep(every_s)
+        state = lan.network_status(address)
+        if state["status"] != last:
+            print(("Network OK again: phones can reach " + address) if state["status"] == "ok"
+                  else "WARNING: " + state["message"], flush=True)
+            last = state["status"]
+
+
 def main():
     args = parse_args()
     if args.new_token and not args.lan:
         lan.load_or_create_token(rotate=True)
         print("Access token replaced. Old phone links and home-screen icons no longer work.", flush=True)
-    server, phone_url, mac_url = make_server(args)
+    try:
+        server, phone_url, mac_url = make_server(args)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            raise SystemExit(f"Port {args.port} is already in use. Is KinetiFlow already running in another "
+                             "Terminal window? Close that one first, or use --port with another number.")
+        raise
     if phone_url is None:
         print(f"KinetiFlow analytical pilot: http://{server.server_address[0]}:{server.server_port}", flush=True)
         print("Record in the iPhone Camera app; analysis runs on this Mac. Press Control-C to stop.", flush=True)
@@ -832,6 +853,8 @@ def main():
         print(f"Mac page: {mac_url}", flush=True)
         print("If the Mac's address changes (another network), restart this and scan the new QR code. "
               "Press Control-C to stop.", flush=True)
+    if phone_url is not None:
+        threading.Thread(target=watch_network, args=(server.lan_info["address"],), daemon=True).start()
     if args.open:
         threading.Timer(0.5, lambda: webbrowser.open(mac_url)).start()
     try:

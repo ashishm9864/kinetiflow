@@ -18,7 +18,7 @@ decisions below and this file, then carry on from "Next".
 | IRIS 2. D. Regions on the phone | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 2") | two cassettes by default |
 | IRIS 3. E. Analysis and result | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 3") | equivalence test passes |
 | IRIS 4. Upload reliability | done (Mac + headless Chrome); iPhone Photos/Files question open | see git log ("IRIS step 4") | chunked, resumable, recompression warning |
-| IRIS 5. Fair readiness | not started | — | launcher, checklist, explainer |
+| IRIS 5. Fair readiness | done | see git log ("IRIS step 5") | launcher, checklist, explainer |
 | IRIS 6. F. Replay | not started | — | |
 | IRIS 7. B. In-app recorder (stretch) | not started | — | behind `--experimental-recorder`; stop 6 pm IST 20 Nov |
 | Timing check | not started | — | only for B |
@@ -126,9 +126,20 @@ Check with `git diff 7fd0b6e -- <those files>` before every commit.
   camera-button recordings saved to Photos; and a "transcoded on the phone" signal from the
   metadata (only bitrate and resolution trigger the warning until a real iPhone file is seen).
 
+- 2026-11-19: found on the Mac: the user has run `mkcert -install` (mkcert CA in the System
+  keychain, 09:45) and installed Rosetta: `~/.local/bin/ffmpeg` now runs (9.0.1). The ffmpeg
+  remux and transcode paths were checked on synthetic MP4 and VP9 WebM files (all readable with
+  valid timestamps). A LAN server was started at 12:07 on 10.55.111.222; no phone results reported.
+- 2026-11-19: IRIS step 5: `phone_capture/Start KinetiFlow Phone.command` (HTTPS if mkcert's
+  CA exists, else HTTP; `caffeinate -dims -w <server pid>`; checked: server up over HTTPS,
+  caffeinate attached and ended with the server). Mac page and terminal warn when the Mac is
+  offline or its address no longer matches the QR code (`lan.network_status`). Friendly message
+  when port 8765 is taken. `phone_capture/FAIR_CHECKLIST.md`, `docs/HOW_THE_PHONE_APP_WORKS.md`.
+  Added a "Live demo only: endpoint 40 s" preset for a 1-minute booth demo.
+
 ## Next
 
-- IRIS step 5: fair readiness (launcher, network messages, FAIR_CHECKLIST.md, explainer).
+- IRIS step 6: feature F (replay).
 
 ## Waiting on you
 

@@ -718,3 +718,43 @@ def test_javascript_sha256_matches_python():
         out = subprocess.run(["node", "-e", script, str(ROOT / "phone_capture" / "static" / "sha256.js"), *map(str, files)],
                              capture_output=True, text=True, check=True).stdout.split()
         assert out == [hashlib.sha256(p.read_bytes()).hexdigest() for p in files]
+
+
+# ------------------------------------------------------------------ IRIS step 5: fair readiness
+
+def test_network_status_says_when_the_qr_address_is_out_of_date():
+    assert lan.network_status("172.20.10.2", ["172.20.10.2"])["status"] == "ok"
+    changed = lan.network_status("172.20.10.2", ["10.0.0.7"])
+    assert changed["status"] == "changed" and "10.0.0.7" in changed["message"] and "scan the new QR code" in changed["message"]
+    offline = lan.network_status("172.20.10.2", [])
+    assert offline["status"] == "offline" and "not connected" in offline["message"]
+
+
+def test_lan_info_reports_the_network_state():
+    with lan_server() as (url, _):
+        info = json.loads(status(url + "/lan-info", headers={"X-KinetiFlow-Token": TOKEN})[2])
+        assert info["network"]["status"] in ("ok", "changed", "offline") and "ca_path" not in info
+
+
+def test_launcher_is_executable_and_valid_shell():
+    import os
+    launcher = ROOT / "phone_capture" / "Start KinetiFlow Phone.command"
+    assert os.access(launcher, os.X_OK)
+    subprocess.run(["bash", "-n", str(launcher)], check=True)
+    text = launcher.read_text()
+    assert "caffeinate" in text and "-w" in text and "--lan" in text and "--http" in text
+
+
+def test_ffmpeg_remux_when_ffmpeg_runs():
+    ffmpeg = recording.find_ffmpeg()
+    if ffmpeg is None:
+        pytest.skip("ffmpeg does not run on this Mac (an Intel build needs Rosetta)")
+    with tempfile.TemporaryDirectory() as temp:
+        source = make_video(Path(temp) / "clip.mp4")
+        name, template, suffix = recording.preparation_plan(".mp4", ffmpeg, None)[0]
+        assert name.startswith("remux with ffmpeg")
+        out = Path(temp) / ("copy" + suffix)
+        subprocess.run([str(source) if p == "{src}" else str(out) if p == "{dst}" else p for p in template],
+                       check=True, capture_output=True, timeout=120)
+        check = recording.check_video(out)
+        assert check["decodable"] and check["timestamps_ok"]

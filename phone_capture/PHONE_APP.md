@@ -47,9 +47,14 @@ in-app recording is unavailable.
 ## Daily use
 
 1. Turn on the iPhone's Personal Hotspot. Join it from the Mac (Wi-Fi menu).
-2. On the Mac, in the project folder:
-   `.venv-review/bin/python phone_capture/server.py --lan --open`
-   The terminal prints a QR code and the phone link; the Mac page shows the same QR code.
+2. On the Mac, double-click **`phone_capture/Start KinetiFlow Phone.command`** in Finder. It starts
+   the server in LAN mode (HTTPS if the certificate is set up, otherwise plain HTTP), opens the
+   Mac page, and keeps the Mac awake (`caffeinate`) until the window is closed. The same by hand,
+   in the project folder: `.venv-review/bin/python phone_capture/server.py --lan --open`
+   (add `--http` without the certificate).
+   The terminal prints a QR code and the phone link; the Mac page shows the same QR code. If the
+   Mac leaves the network or its address changes, the Mac page shows a red warning (checked every
+   10 s) and the terminal prints one.
 3. On the phone, scan the QR code with the Camera app and open the link.
 4. First time only: Share › Add to Home Screen. Afterwards open KinetiFlow from the home screen.
 
@@ -159,7 +164,8 @@ After the application time, **Next: run details**:
 
 - **Protocol** fills in the analysis settings from `phone_capture/recording_profile.json`:
   "NS1 study (pre-registered)" (endpoint 900 s, early window 60 s, 1 frame/s, grey drift 3 DN, as
-  in `docs/PREREG_NS1_v1.md` step 7) or "Pilot, 20 min endpoint" (endpoint 1200 s). Changing a
+  in `docs/PREREG_NS1_v1.md` step 7), "Pilot, 20 min endpoint" (endpoint 1200 s), or "Live demo
+  only: endpoint 40 s" (to show the whole flow with a 1-minute recording; never for study data). Changing a
   value under "Analysis settings" makes it "Custom". If the video ends before the endpoint window,
   the screen says so before you start.
 - **Run code** per cassette (the cassette code; it becomes `run_id`, which the NS1 analysis
@@ -198,6 +204,7 @@ analysis/<job>/<run code>-<job>.zip   the three files, plus recording_settings.j
 | Phone cannot reach the Mac | Phone and Mac must be on the same Wi-Fi. Check the address in the QR code matches the Mac's Wi-Fi address (System Settings › Wi-Fi › Details). Restart the server after changing networks. |
 | Mac firewall prompt "accept incoming network connections?" | Click Allow. If you clicked Deny: System Settings › Network › Firewall › Options, set Python to allow. |
 | IP changed | Restart the server and scan the new QR code (see "If the Mac's address changes"). |
+| "Port 8765 is already in use" | The server already runs in another Terminal window: close that one, or use `--port`. |
 | Upload stalled or "interrupted" | Usually the screen locked or Wi-Fi dropped. Tap Retry (the upload starts again from the beginning; a partial file is discarded, the phone still has the video). Keep the phone close to the Mac and the screen on. |
 | "This video could not be prepared" | Record with the phone's camera app; on iPhone set Camera › Formats › Most Compatible. For WebM files the Mac needs ffmpeg (Rosetta). |
 
@@ -206,6 +213,8 @@ analysis/<job>/<run code>-<job>.zip   the three files, plus recording_settings.j
 | File | What it does |
 |---|---|
 | `server.py` | The web server. `--lan` adds the phone app, the token check and HTTPS. |
+| `Start KinetiFlow Phone.command` | Double-click launcher: LAN mode (HTTPS if possible, else HTTP), opens the Mac page, keeps the Mac awake. |
+| `FAIR_CHECKLIST.md` | One-page setup and demo script for the booth. |
 | `lan.py` | Finds the Mac's Wi-Fi address, keeps the access token, makes the certificate with mkcert, draws QR codes. |
 | `regions.py` | Sends video frames to the phone as JPEG (same decoder and timestamps as the analysis), checks the four regions with the analysis's own overlap rule, and stores templates as fractions of the frame. |
 | `recording_profile.json` | Protocol presets (NS1 study, 20-min pilot), the study-quality limits for received videos, and the in-app recorder's settings. Checked at start-up; built-in defaults are used if it is broken. |
