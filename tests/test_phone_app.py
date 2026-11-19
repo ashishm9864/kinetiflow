@@ -465,3 +465,140 @@ def test_templates_are_saved_per_device_and_stand():
         bad = {**body, "cassettes": {"A": {**ROIS_A, "control": [25, 22, 10, 10]}}}
         code, _, error = status(url + "/api/m/templates", data=json.dumps(bad).encode(), method="POST", headers=headers)
         assert code == 400 and b"overlap" in error
+
+
+# ------------------------------------------------------------------ E: analysis and result on the phone
+
+SETTINGS = {"endpoint_s": 20, "early_window_s": 5, "sample_hz": 1, "max_grey_drift_dn": 3, "control_min_contrast_dn": None}
+META = {"platform": "lateral_flow_antigen", "run_id": "KF-T1", "assay": "Synthetic test strip", "lot": "L1",
+        "date": "2026-11-19", "notes": "", "sample_code": "S1", "temperature_c": None, "relative_humidity_pct": None}
+
+
+@contextmanager
+def plain_server():
+    """Desktop-mode server (127.0.0.1, no token): both the desktop routes and the phone routes."""
+    with tempfile.TemporaryDirectory() as temp:
+        server = server_module.PilotServer(("127.0.0.1", 0), Path(temp) / "runs")
+        with running(server):
+            yield f"http://127.0.0.1:{server.server_port}", Path(temp)
+
+
+def wait_json(url, done, timeout=120, headers=None):
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = json.loads(status(url, headers=headers)[2])
+        if done(value):
+            return value
+        time.sleep(0.2)
+    raise AssertionError("timed out: " + url)
+
+
+def phone_analysis(url, run_id, cassettes, headers=None):
+    body = json.dumps({"preset": "custom", "settings": SETTINGS, "cassettes": cassettes}).encode()
+    code, _, reply = status(f"{url}/api/m/runs/{run_id}/analyze", data=body, method="POST",
+                            headers={"Content-Type": "application/json", **(headers or {})})
+    assert code == 202, reply
+    settled = lambda s: all(c["status"] not in ("queued", "running") for c in s["analyses"][-1]["cassettes"])
+    return wait_json(f"{url}/api/m/runs/{run_id}", settled, headers=headers)["analyses"][-1]
+
+
+def test_phone_and_desktop_paths_give_identical_analysis_outputs():
+    with plain_server() as (url, temp):
+        video = make_video(temp / "clip.mp4", frames=300, fps=10).read_bytes()
+        # Desktop path: /upload then /analyze, exactly as index.html does it.
+        code, _, body = status(url + "/upload", data=video, method="POST", headers={"X-Filename": "clip.mp4"})
+        assert code == 200, body
+        request = {"upload_id": json.loads(body)["upload_id"], "rois": ROIS_A, "metadata": META,
+                   "reaction_start_s": 2.0, **{k: v for k, v in SETTINGS.items()}}
+        code, _, body = status(url + "/analyze", data=json.dumps(request).encode(), method="POST",
+                               headers={"Content-Type": "application/json"})
+        assert code == 202, body
+        desktop = wait_json(url + "/jobs/" + json.loads(body)["job_id"], lambda j: j["status"] != "running")
+        assert desktop["status"] == "complete", desktop
+        # Phone path: /api/m/upload then /api/m/runs/<id>/analyze.
+        code, _, body = phone_upload(url, video, name="clip.mp4", token="")
+        run_id = json.loads(body)["run_id"]
+        wait_for_preparation(url, run_id, token="")
+        entry = phone_analysis(url, run_id, [{"position": "A", "rois": ROIS_A, "reaction_start_s": 2.0, "metadata": META}])
+        phone = entry["cassettes"][0]
+        assert phone["status"] == "complete", phone
+
+        def files(outputs):
+            folder = temp / "runs" / Path(outputs["summary_json"].removeprefix("/outputs/")).parent
+            return (folder / "trace.csv").read_bytes(), json.loads((folder / "summary.json").read_text()), folder
+        d_trace, d_summary, d_folder = files(desktop["outputs"])
+        p_trace, p_summary, p_folder = files(phone["outputs"])
+        assert d_trace == p_trace                                                     # byte-identical trace.csv
+        for summary in (d_summary, p_summary):
+            del summary["provenance"]["analysis_utc"], summary["provenance"]["source_path"]
+        assert d_summary == p_summary                                                  # identical otherwise
+        # Same layout: <run folder>/analysis/<job id>/ with the same files, plus the phone's extras in the ZIP only.
+        layout = lambda folder: sorted(f.name.replace(folder.name[:8], "JOB") for f in folder.iterdir())
+        assert layout(d_folder) == layout(p_folder) == ["KF-T1-JOB.zip", "report.md", "summary.json", "trace.csv"]
+        assert d_folder.parent.name == p_folder.parent.name == "analysis"
+        import zipfile
+        names = zipfile.ZipFile(next(p_folder.glob("*.zip"))).namelist()
+        assert any(n.endswith("/recording_settings.json") for n in names) and any(n.endswith(".jpg") for n in names)
+        # The phone result route serves exactly the saved outputs.
+        result = json.loads(status(f"{url}/api/m/runs/{run_id}/result/{phone['job_id']}")[2])
+        assert result["summary"]["provenance"]["trace_sha256"] == p_summary["provenance"]["trace_sha256"]
+        assert len(result["trace"]["t_seconds"]) == p_summary["sampled_frames"]
+        assert result["zip"].endswith(".zip")
+
+
+def test_phone_analysis_runs_cassette_a_and_b_and_checks_the_request():
+    with lan_server() as (url, temp):
+        headers = {"X-KinetiFlow-Token": TOKEN}
+        run_id, _ = upload_ready_run(url, temp, frames=300, fps=10)
+        rois_b = {**ROIS_A, "test": [20, 90, 40, 10], "control": [70, 50, 30, 10], "background": [70, 90, 25, 20]}
+        bad = [
+            ([{"position": "B", "rois": ROIS_A, "reaction_start_s": 1, "metadata": META}], "Cassette A is required"),
+            ([{"position": "A", "rois": ROIS_A, "reaction_start_s": None, "metadata": META}], "application time"),
+            ([{"position": "A", "rois": ROIS_A, "reaction_start_s": 99, "metadata": META}], "inside the video"),
+            ([{"position": "A", "rois": {**ROIS_A, "control": [25, 22, 10, 10]}, "reaction_start_s": 1, "metadata": META}], "overlap"),
+            ([{"position": "A", "rois": ROIS_A, "reaction_start_s": 1, "metadata": META},
+              {"position": "B", "rois": rois_b, "reaction_start_s": 1, "metadata": META}], "different run codes"),
+        ]
+        for cassettes, message in bad:
+            body = json.dumps({"settings": SETTINGS, "cassettes": cassettes}).encode()
+            code, _, reply = status(f"{url}/api/m/runs/{run_id}/analyze", data=body, method="POST", headers=headers)
+            assert code == 400 and message.encode() in reply, (message, reply)
+        entry = phone_analysis(url, run_id, [
+            {"position": "A", "rois": ROIS_A, "reaction_start_s": 1.0, "metadata": META},
+            {"position": "B", "rois": rois_b, "reaction_start_s": 1.5, "metadata": {**META, "run_id": "KF-T2"}}], headers)
+        assert [c["status"] for c in entry["cassettes"]] == ["complete", "complete"]
+        assert entry["cassettes"][1]["settings"]["reaction_start_s"] == 1.5
+        folder = temp / "runs" / run_id
+        assert (folder / entry["regions_picture"]).is_file()
+        assert len(list((folder / "analysis").iterdir())) == 2
+        runs = json.loads(status(url + "/api/m/runs", headers=headers)[2])["runs"]
+        assert runs[0]["run_id"] == run_id and runs[0]["codes"] == ["KF-T1", "KF-T2"]
+
+
+def test_an_analysis_cut_off_by_a_server_restart_is_reported_as_interrupted():
+    with lan_server() as (url, temp):
+        run_id, _ = upload_ready_run(url, temp)
+        folder = temp / "runs" / run_id
+        settings = recording.read_settings(folder)
+        settings["analyses"] = [{"request_id": "x", "cassettes": [{"position": "A", "status": "running", "metadata": META}]}]
+        recording.write_settings(folder, settings)
+        reply = json.loads(status(f"{url}/api/m/runs/{run_id}", headers={"X-KinetiFlow-Token": TOKEN})[2])
+        assert reply["analyses"][0]["cassettes"][0]["status"] == "interrupted"
+
+
+def test_recording_profile_loads_validates_and_falls_back():
+    profile = recording.load_profile()
+    assert profile["profile_warning"] is None
+    ns1 = next(p for p in profile["presets"] if p["id"] == "ns1_study")
+    assert (ns1["endpoint_s"], ns1["early_window_s"], ns1["sample_hz"], ns1["max_grey_drift_dn"]) == (900, 60, 1, 3)
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "recording_profile.json"
+        for content in ("{not json", json.dumps({**profile, "default_preset": "missing"}),
+                        json.dumps({**profile, "presets": [{**ns1, "sample_hz": 5}]}),
+                        json.dumps({**profile, "recorder": {**profile["recorder"], "torch": "no"}})):
+            path.write_text(content)
+            fallback = recording.load_profile(path)
+            assert fallback["profile_warning"] and fallback["presets"] == recording.DEFAULT_PROFILE["presets"]
+        assert recording.load_profile(Path(temp) / "absent.json")["profile_warning"]
+    recording.validate_profile(json.loads(json.dumps(recording.DEFAULT_PROFILE)))     # defaults are valid

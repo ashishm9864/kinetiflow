@@ -324,3 +324,92 @@ def device_from_user_agent(user_agent: str) -> dict:
             "ios_version_in_user_agent": ".".join(g for g in ios.groups() if g) if ios else None,
             "safari_version": safari.group(1) if safari else None,
             "android_version": android.group(1) if android else None}
+
+
+# ------------------------------------------------------------------ recording_profile.json
+
+PROFILE_FILE = Path(__file__).resolve().parent / "recording_profile.json"
+DEFAULT_PROFILE = {
+    "schema": "kinetiflow-recording-profile-1",
+    "default_preset": "ns1_study",
+    "presets": [
+        {"id": "ns1_study", "label": "NS1 study (pre-registered)", "endpoint_s": 900, "early_window_s": 60,
+         "sample_hz": 1, "max_grey_drift_dn": 3, "control_min_contrast_dn": None, "record_until_s": 915},
+        {"id": "pilot_20min", "label": "Pilot, 20 min endpoint", "endpoint_s": 1200, "early_window_s": 60,
+         "sample_hz": 1, "max_grey_drift_dn": 3, "control_min_contrast_dn": None, "record_until_s": 1220},
+    ],
+    "study_quality": {"min_bitrate_mbit_s": 10, "min_short_side_px": 1080},
+    "recorder": {"width": 1920, "height": 1080, "frame_rate": 30, "video_bits_per_second": 15_000_000,
+                 "mime_types": ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"],
+                 "chunk_s": 5, "settle_s": 3, "torch": False, "zoom": 1},
+}
+
+
+def _number(value, name, low=None, high=None, allow_none=False):
+    if value is None and allow_none:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        raise ValueError(f"{name} must be a number")
+    if (low is not None and value < low) or (high is not None and value > high):
+        raise ValueError(f"{name} must be between {low} and {high}")
+    return value
+
+
+def validate_profile(profile: dict) -> dict:
+    """Check every field the app uses; raise ValueError naming the first problem."""
+    if not isinstance(profile, dict):
+        raise ValueError("the profile must be a JSON object")
+    presets = profile.get("presets")
+    if not isinstance(presets, list) or not presets:
+        raise ValueError("presets must be a non-empty list")
+    ids = set()
+    for preset in presets:
+        if not isinstance(preset, dict) or not isinstance(preset.get("id"), str) or not preset["id"]:
+            raise ValueError("every preset needs an id")
+        if preset["id"] in ids:
+            raise ValueError(f"preset id {preset['id']} is used twice")
+        ids.add(preset["id"])
+        if not isinstance(preset.get("label"), str) or not preset["label"].strip():
+            raise ValueError(f"preset {preset['id']} needs a label")
+        early = _number(preset.get("early_window_s"), f"{preset['id']}.early_window_s", 1, 3600)
+        endpoint = _number(preset.get("endpoint_s"), f"{preset['id']}.endpoint_s", 10, 7200)
+        if endpoint - 5 <= early:
+            raise ValueError(f"preset {preset['id']}: the endpoint window must begin after the early window")
+        _number(preset.get("sample_hz"), f"{preset['id']}.sample_hz", 0.01, 1)
+        _number(preset.get("max_grey_drift_dn"), f"{preset['id']}.max_grey_drift_dn", 0, 255)
+        _number(preset.get("control_min_contrast_dn"), f"{preset['id']}.control_min_contrast_dn", allow_none=True)
+        if _number(preset.get("record_until_s"), f"{preset['id']}.record_until_s", 0, 7200) < endpoint + 5:
+            raise ValueError(f"preset {preset['id']}: record_until_s must reach the end of the endpoint window")
+    if profile.get("default_preset") not in ids:
+        raise ValueError("default_preset must be one of the preset ids")
+    quality = profile.get("study_quality")
+    if not isinstance(quality, dict):
+        raise ValueError("study_quality is missing")
+    _number(quality.get("min_bitrate_mbit_s"), "study_quality.min_bitrate_mbit_s", 0, 1000)
+    _number(quality.get("min_short_side_px"), "study_quality.min_short_side_px", 0, 10000)
+    recorder = profile.get("recorder")
+    if not isinstance(recorder, dict):
+        raise ValueError("recorder is missing")
+    _number(recorder.get("width"), "recorder.width", 160, 7680)
+    _number(recorder.get("height"), "recorder.height", 120, 7680)
+    _number(recorder.get("frame_rate"), "recorder.frame_rate", 1, 240)
+    _number(recorder.get("video_bits_per_second"), "recorder.video_bits_per_second", 100_000, 200_000_000)
+    _number(recorder.get("chunk_s"), "recorder.chunk_s", 1, 60)
+    _number(recorder.get("settle_s"), "recorder.settle_s", 0, 30)
+    _number(recorder.get("zoom"), "recorder.zoom", 0.1, 20)
+    if not isinstance(recorder.get("torch"), bool):
+        raise ValueError("recorder.torch must be true or false")
+    types = recorder.get("mime_types")
+    if not isinstance(types, list) or not types or not all(isinstance(t, str) and t.startswith("video/") for t in types):
+        raise ValueError("recorder.mime_types must list video types")
+    return profile
+
+
+def load_profile(path: Path = PROFILE_FILE) -> dict:
+    """The recording profile, or the built-in defaults (with `profile_warning`) if the file is missing or bad."""
+    try:
+        return {**validate_profile(json.loads(Path(path).read_text())), "profile_warning": None}
+    except (OSError, ValueError) as exc:
+        warning = f"{Path(path).name} not used ({exc}); using built-in defaults."
+        print("Warning: " + warning, flush=True)
+        return {**json.loads(json.dumps(DEFAULT_PROFILE)), "profile_warning": warning}

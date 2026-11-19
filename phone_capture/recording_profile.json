@@ -1,0 +1,46 @@
+{
+  "schema": "kinetiflow-recording-profile-1",
+  "about": "Settings for the phone app. Edit with care: the server checks this file at start-up and uses safe built-in defaults (and says so) if anything is wrong. Analysis presets only fill in the run-details screen; the analysis code itself is unchanged.",
+  "default_preset": "ns1_study",
+  "presets": [
+    {
+      "id": "ns1_study",
+      "label": "NS1 study (pre-registered)",
+      "endpoint_s": 900,
+      "early_window_s": 60,
+      "sample_hz": 1,
+      "max_grey_drift_dn": 3,
+      "control_min_contrast_dn": null,
+      "record_until_s": 915,
+      "source": "docs/PREREG_NS1_v1.md, procedure steps 4 and 7: endpoint 900 s, early window 60 s, 1 Hz, grey-drift limit 3 DN; record at least 15 min 15 s past application."
+    },
+    {
+      "id": "pilot_20min",
+      "label": "Pilot, 20 min endpoint",
+      "endpoint_s": 1200,
+      "early_window_s": 60,
+      "sample_hz": 1,
+      "max_grey_drift_dn": 3,
+      "control_min_contrast_dn": null,
+      "record_until_s": 1220,
+      "source": "Pilot convention (team decision, 19 Nov 2026): endpoint 20:00 after application, window 1195-1205 s, early window the first 60 s."
+    }
+  ],
+  "study_quality": {
+    "min_bitrate_mbit_s": 10,
+    "min_short_side_px": 1080,
+    "about": "A received video below either limit, or re-encoded on the phone, gets the warning 'Video was recompressed by the phone: fine for demos, not for study data'. This is a recording check, not an analysis result."
+  },
+  "recorder": {
+    "about": "In-app recorder (experimental, demo/pilot only). 'ideal' constraints, never 'exact'.",
+    "width": 1920,
+    "height": 1080,
+    "frame_rate": 30,
+    "video_bits_per_second": 15000000,
+    "mime_types": ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"],
+    "chunk_s": 5,
+    "settle_s": 3,
+    "torch": false,
+    "zoom": 1
+  }
+}

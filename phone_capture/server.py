@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import csv
 import hmac
 import json
+import math
 import mimetypes
 import re
 import shutil
@@ -51,6 +53,44 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml"}
 
 
+def analysis_settings(values: dict) -> dict:
+    """The analysis options from a request, converted exactly as the desktop page's request is."""
+    settings = {name: float(values[name]) for name in
+                ("endpoint_s", "early_window_s", "reaction_start_s", "sample_hz", "max_grey_drift_dn")}
+    control_min = values.get("control_min_contrast_dn")
+    settings["control_min_contrast_dn"] = None if control_min in (None, "") else float(control_min)
+    return settings
+
+
+def run_analysis(source: Path, output_root: Path, job_id: str, rois: dict, settings: dict, metadata: dict,
+                 extra_files=()) -> dict:
+    """Run the unchanged `pilot_analysis.analyze_recording` and bundle its outputs in a ZIP.
+
+    Used by both the desktop page and the phone app, so both write the same files to
+    <run folder>/analysis/<job_id>/. The phone app adds `extra_files` (its recording settings
+    and region picture) to the ZIP only.
+    """
+    from pilot_analysis import analyze_recording
+    result = analyze_recording(source, source.parent / "analysis" / job_id, metadata=metadata, **rois, **settings)
+    # Keep trace and summary neighbours when students transfer the
+    # results. Ordinary individual browser downloads rename files.
+    safe_run = re.sub(r"[^A-Za-z0-9_-]", "_", str(metadata.get("run_id", "run")))[:64] or "run"
+    bundle_name = safe_run + "-" + job_id[:8]
+    bundle_path = source.parent / "analysis" / job_id / (bundle_name + ".zip")
+    with zipfile.ZipFile(bundle_path, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for filename in result["outputs"].values():
+            file_path = Path(filename)
+            bundle.write(file_path, bundle_name + "/" + file_path.name)
+        for extra in extra_files:
+            bundle.write(extra, bundle_name + "/" + Path(extra).name)
+    result["outputs"]["run_bundle_zip"] = str(bundle_path)
+    outputs = {name: "/outputs/" + Path(filename).relative_to(output_root).as_posix()
+               for name, filename in result["outputs"].items()}
+    job = {"status": "complete", "summary": result["summary"], "outputs": outputs}
+    json.dumps(job, allow_nan=False)
+    return job
+
+
 class PilotServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -67,6 +107,8 @@ class PilotServer(ThreadingHTTPServer):
         self.lan_info = lan_info            # set only in LAN mode
         self.https = False
         self.preparing: set[str] = set()    # phone runs whose video is being checked/prepared
+        self.analysing: set[str] = set()    # phone runs with an analysis in progress
+        self.profile = recording.load_profile()
         # Phone-app state that is not a recording (templates, unfinished uploads): data/phone_app/.
         self.state_dir = self.output_root.parent / "phone_app"
 
@@ -119,6 +161,103 @@ class PilotServer(ThreadingHTTPServer):
         print(f"Phone run {run_id[:8]}: {prep['message']}", flush=True)
         with self.lock:
             self.preparing.discard(run_id)
+
+    def update_settings(self, run_id: str, change) -> dict:
+        """Read-modify-write recording_settings.json under the server lock."""
+        folder = self.output_root / run_id
+        with self.lock:
+            settings = recording.read_settings(folder)
+            change(settings)
+            recording.write_settings(folder, settings)
+        return settings
+
+    def start_phone_analysis(self, run_id: str, request: dict) -> dict:
+        """Check a phone analysis request and run its cassettes one after the other in the background."""
+        source, settings = self.analysis_source(run_id)
+        video = settings.get("prepared_video") or settings.get("original_video") or {}
+        width, height = int(video.get("width") or 0), int(video.get("height") or 0)
+        if width <= 0 or height <= 0:
+            raise ValueError("The frame size of this video is unknown.")
+        options = request.get("settings")
+        if not isinstance(options, dict):
+            raise ValueError("Analysis settings are missing.")
+        cassettes = request.get("cassettes")
+        if not isinstance(cassettes, list) or not 1 <= len(cassettes) <= 2:
+            raise ValueError("Send one or two cassettes.")
+        positions = [c.get("position") for c in cassettes if isinstance(c, dict)]
+        if len(positions) != len(cassettes) or positions[0] != "A" or len(set(positions)) != len(positions) \
+                or not set(positions) <= set(regions.POSITIONS):
+            raise ValueError("Cassette A is required; Cassette B is optional.")
+        planned = []
+        for cassette in cassettes:
+            position = cassette["position"]
+            rois = regions.validate_cassette(cassette.get("rois"), width, height, position)
+            metadata = cassette.get("metadata")
+            if not isinstance(metadata, dict) or not str(metadata.get("run_id", "")).strip():
+                raise ValueError(f"Cassette {position}: enter the run code.")
+            json.dumps(metadata, allow_nan=False)
+            start = cassette.get("reaction_start_s")
+            duration = (settings.get("prepared_video") or settings.get("original_video") or {}).get("duration_s")
+            if isinstance(start, bool) or not isinstance(start, (int, float)) or not 0 <= start < (duration or math.inf):
+                raise ValueError(f"Cassette {position}: set the application time (a time inside the video).")
+            try:
+                values = analysis_settings({**options, "reaction_start_s": start})
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("Analysis settings are incomplete.") from None
+            planned.append({"position": position, "job_id": uuid.uuid4().hex, "status": "queued",
+                            "rois_xywh": {name: list(rois[name]) for name in regions.REGION_NAMES},
+                            "reaction_start_s": values["reaction_start_s"], "metadata": metadata,
+                            "settings": values})
+        codes = [str(p["metadata"]["run_id"]).strip() for p in planned]
+        if len(set(codes)) != len(codes):
+            raise ValueError("Cassette A and Cassette B need different run codes.")
+        with self.lock:
+            if run_id in self.analysing:
+                raise ValueError("An analysis of this video is already running.")
+            self.analysing.add(run_id)
+        entry = {"request_id": uuid.uuid4().hex[:12], "requested_utc": recording.utc_now(),
+                 "preset": str(request.get("preset") or "custom")[:40], "source_file": source.name,
+                 "cassettes": planned}
+        try:
+            # A picture of the regions on the first frame, kept with the run (and in each ZIP).
+            frame, _ = regions.frame_at(source, None)
+            picture = source.parent / f"regions-{entry['request_id']}.jpg"
+            cv2.imwrite(str(picture), regions.overlay(frame, {p["position"]: {n: tuple(r) for n, r in p["rois_xywh"].items()}
+                                                              for p in planned}))
+            entry["regions_picture"] = picture.name
+            self.update_settings(run_id, lambda s: s.setdefault("analyses", []).append(entry))
+        except Exception:
+            with self.lock:
+                self.analysing.discard(run_id)
+            raise
+        threading.Thread(target=self._analyse, args=(run_id, entry["request_id"]), daemon=True).start()
+        return entry
+
+    def _analyse(self, run_id: str, request_id: str) -> None:
+        folder = self.output_root / run_id
+        try:
+            entry = next(a for a in recording.read_settings(folder)["analyses"] if a["request_id"] == request_id)
+            source = folder / entry["source_file"]
+            extras = [folder / recording.SETTINGS_FILE, folder / entry["regions_picture"]]
+            for index, cassette in enumerate(entry["cassettes"]):
+                def mark(settings, **values):
+                    target = next(a for a in settings["analyses"] if a["request_id"] == request_id)
+                    target["cassettes"][index].update(values)
+                self.update_settings(run_id, lambda s: mark(s, status="running", started_utc=recording.utc_now()))
+                rois = {name + "_roi": tuple(cassette["rois_xywh"][name]) for name in regions.REGION_NAMES}
+                try:
+                    job = run_analysis(source, self.output_root, cassette["job_id"], rois, cassette["settings"],
+                                       cassette["metadata"], extra_files=extras)
+                    summary = job["summary"]
+                    result = {"status": "complete", "outputs": job["outputs"],
+                              "recording_status": summary.get("recording_status")}
+                except Exception as exc:
+                    result = {"status": "failed", "error": str(exc)}
+                self.update_settings(run_id, lambda s: mark(s, finished_utc=recording.utc_now(), **result))
+                print(f"Phone run {run_id[:8]} cassette {cassette['position']}: {result['status']}", flush=True)
+        finally:
+            with self.lock:
+                self.analysing.discard(run_id)
 
     def enable_https(self, cert: Path, key: Path) -> None:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -315,6 +454,8 @@ class PilotHandler(BaseHTTPRequestHandler):
                 return self.phone_upload()
             if path == "/api/m/templates":
                 return self.phone_save_template()
+            if path.startswith("/api/m/runs/") and path.endswith("/analyze"):
+                return self.phone_analyze(path.removeprefix("/api/m/runs/").removesuffix("/analyze"))
             self.json_response({"error": "Not found"}, 404)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             self.json_response({"error": str(exc)}, 400)
@@ -396,8 +537,14 @@ class PilotHandler(BaseHTTPRequestHandler):
         one = lambda name, default=None: query.get(name, [default])[0]
         try:
             parts = path.split("/")
+            if path == "runs":
+                return self.json_response({"runs": self.server_runs_list()})
+            if path == "profile":
+                return self.json_response(self.server.profile)
             if parts[0] == "runs" and len(parts) == 2:
                 return self.phone_run_status(parts[1])
+            if parts[0] == "runs" and len(parts) == 4 and parts[2] == "result":
+                return self.phone_result(parts[1], parts[3])
             if parts[0] == "runs" and len(parts) == 3 and parts[2] == "frame":
                 return self.phone_frame(parts[1], one("t"), one("w"), one("crop"), one("q"))
             if path == "templates":
@@ -442,7 +589,56 @@ class PilotHandler(BaseHTTPRequestHandler):
         settings = recording.read_settings(folder)
         if settings["preparation"].get("status") == "preparing":
             self.server.start_preparation(run_id)     # resumes if the server was restarted meanwhile
+        if run_id not in self.server.analysing:
+            # An analysis that was running when the server stopped will not finish: say so.
+            for entry in settings.get("analyses", []):
+                for cassette in entry["cassettes"]:
+                    if cassette.get("status") in ("queued", "running"):
+                        cassette.update(status="interrupted", error="The Mac's server stopped during the analysis. Start it again.")
         self.json_response(settings)
+
+    def server_runs_list(self) -> list[dict]:
+        """Phone runs on this Mac, newest first (folders with recording_settings.json)."""
+        runs = []
+        for folder in self.server.output_root.iterdir():
+            settings = recording.read_settings(folder) if RUN_ID.fullmatch(folder.name) else None
+            if not settings:
+                continue
+            latest = (settings.get("analyses") or [None])[-1]
+            runs.append({"run_id": folder.name, "uploaded_utc": settings.get("uploaded_utc"),
+                         "file": settings.get("uploaded_file_name"), "method": settings.get("recording_method"),
+                         "duration_s": settings.get("original", {}).get("duration_s"),
+                         "preparation": settings.get("preparation", {}).get("status"),
+                         "codes": [c["metadata"].get("run_id") for c in latest["cassettes"]] if latest else [],
+                         "analysis": ([c.get("status") for c in latest["cassettes"]] if latest else [])})
+        return sorted(runs, key=lambda r: r["uploaded_utc"] or "", reverse=True)
+
+    def phone_analyze(self, run_id: str):
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= 65536:
+            raise ValueError("Analysis request missing or too large.")
+        entry = self.server.start_phone_analysis(run_id, json.loads(self.rfile.read(length)))
+        self.json_response(entry, 202)
+
+    def phone_result(self, run_id: str, job_id: str):
+        """The saved outputs of one finished analysis: summary.json and trace.csv as JSON columns."""
+        folder = self.server.run_folder(run_id)
+        if not RUN_ID.fullmatch(job_id) or not (folder / "analysis" / job_id / "summary.json").is_file():
+            return self.json_response({"error": "No finished analysis with that id."}, 404)
+        job_dir = folder / "analysis" / job_id
+        summary = json.loads((job_dir / "summary.json").read_text())
+        columns = {name: [] for name in ("t_seconds", "test_contrast_dn", "control_contrast_dn", "frame_accepted")}
+        with (job_dir / "trace.csv").open(newline="") as handle:
+            for row in csv.DictReader(handle):
+                for name in ("t_seconds", "test_contrast_dn", "control_contrast_dn"):
+                    value = row.get(name, "").strip()
+                    number = float(value) if value else None
+                    columns[name].append(number if number is None or math.isfinite(number) else None)
+                columns["frame_accepted"].append(row.get("frame_accepted", "").strip().lower() in ("true", "1"))
+        zip_file = next(job_dir.glob("*.zip"), None)
+        self.json_response({"summary": summary, "trace": columns,
+                            "zip": ("/outputs/" + zip_file.relative_to(self.server.output_root).as_posix()
+                                    if zip_file else None)})
 
     def analyze(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -459,10 +655,7 @@ class PilotHandler(BaseHTTPRequestHandler):
             if len(values) != 4 or any(not isinstance(v, int) or isinstance(v, bool) for v in values):
                 raise ValueError(f"Draw a valid {name} rectangle.")
             rois[name + "_roi"] = tuple(values)
-        settings = {name: float(request[name]) for name in
-                    ("endpoint_s", "early_window_s", "reaction_start_s", "sample_hz", "max_grey_drift_dn")}
-        control_min = request.get("control_min_contrast_dn")
-        settings["control_min_contrast_dn"] = None if control_min in (None, "") else float(control_min)
+        settings = analysis_settings(request)
         metadata = request.get("metadata", {})
         if not isinstance(metadata, dict):
             raise ValueError("Metadata must be an object.")
@@ -472,22 +665,7 @@ class PilotHandler(BaseHTTPRequestHandler):
 
         def work():
             try:
-                from pilot_analysis import analyze_recording
-                result = analyze_recording(source, source.parent / "analysis" / job_id, metadata=metadata, **rois, **settings)
-                # Keep trace and summary neighbours when students transfer the
-                # results. Ordinary individual browser downloads rename files.
-                safe_run = re.sub(r"[^A-Za-z0-9_-]", "_", str(metadata.get("run_id", "run")))[:64] or "run"
-                bundle_name = safe_run + "-" + job_id[:8]
-                bundle_path = source.parent / "analysis" / job_id / (bundle_name + ".zip")
-                with zipfile.ZipFile(bundle_path, "w", zipfile.ZIP_DEFLATED) as bundle:
-                    for filename in result["outputs"].values():
-                        file_path = Path(filename)
-                        bundle.write(file_path, bundle_name + "/" + file_path.name)
-                result["outputs"]["run_bundle_zip"] = str(bundle_path)
-                outputs = {name: "/outputs/" + Path(filename).relative_to(self.server.output_root).as_posix()
-                           for name, filename in result["outputs"].items()}
-                job = {"status": "complete", "summary": result["summary"], "outputs": outputs}
-                json.dumps(job, allow_nan=False)
+                job = run_analysis(source, self.server.output_root, job_id, rois, settings, metadata)
             except Exception as exc:
                 job = {"status": "failed", "error": str(exc)}
             with self.server.lock:

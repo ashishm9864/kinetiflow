@@ -30,6 +30,11 @@
       drive) today. The Mac keeps a read-only copy, but that is not a backup.</p>
   </div>
 
+  <div class="card stack hidden" id="recent">
+    <h2>Recent recordings on the Mac</h2>
+    <ul class="checks" id="recent-list"></ul>
+  </div>
+
   <details class="card" id="phone-details">
     <summary>This phone</summary>
     <ul id="capabilities" class="checks"></ul>
@@ -153,9 +158,114 @@
   </div>
 </section>
 
+<section id="screen-details" class="screen hidden">
+  <div class="card stack">
+    <h2>Run details</h2>
+    <label>Protocol<select id="preset"></select></label>
+    <p class="small" id="preset-text"></p>
+    <details>
+      <summary class="small">Analysis settings</summary>
+      <div class="grid2">
+        <label>Endpoint · s<input id="set-endpoint_s" type="number" inputmode="decimal" step="any"></label>
+        <label>Early window · s<input id="set-early_window_s" type="number" inputmode="decimal" step="any"></label>
+        <label>Frames per second<input id="set-sample_hz" type="number" inputmode="decimal" step="any"></label>
+        <label>Max grey drift · DN<input id="set-max_grey_drift_dn" type="number" inputmode="decimal" step="any"></label>
+        <label class="wide">Control threshold · DN, optional<input id="set-control_min_contrast_dn" type="number" inputmode="decimal" step="any" placeholder="Blank until calibrated"></label>
+      </div>
+      <p class="small">Times are seconds after the liquid application you marked. The analysis code is the same as on the desktop page.</p>
+    </details>
+    <div id="details-coverage" class="card note hidden"></div>
+  </div>
+  <div class="card stack" id="details-A">
+    <h2>Cassette A</h2>
+    <label>Run code (cassette code)<input id="meta-A-run_id" autocomplete="off" autocapitalize="characters" placeholder="KF-001"></label>
+    <label>Prepared sample code<input id="meta-A-sample_code" autocomplete="off" placeholder="Coded sample"></label>
+    <div class="small" id="details-A-time"></div>
+  </div>
+  <div class="card stack hidden" id="details-B">
+    <h2>Cassette B</h2>
+    <label>Run code (cassette code)<input id="meta-B-run_id" autocomplete="off" autocapitalize="characters" placeholder="KF-002"></label>
+    <label>Prepared sample code<input id="meta-B-sample_code" autocomplete="off" placeholder="Coded sample"></label>
+    <div class="small" id="details-B-time"></div>
+  </div>
+  <div class="card stack">
+    <h2>Both cassettes</h2>
+    <label>Assay / product<input id="meta-assay" autocomplete="off" placeholder="Exact kit brand, marker and format"></label>
+    <label>Platform<select id="meta-platform"><option value="lateral_flow_antigen">Antigen lateral flow</option><option value="paper_microfluidic_chemical">Chemical paper assay</option></select></label>
+    <label>Kit lot<input id="meta-lot" autocomplete="off" placeholder="From packet"></label>
+    <label>NS1 lot (optional)<input id="meta-ns1_lot" autocomplete="off"></label>
+    <label>Session (optional)<input id="meta-session" autocomplete="off"></label>
+    <label>Recording date<input id="meta-date" type="date"></label>
+    <div class="grid2">
+      <label>Temperature · °C<input id="meta-temperature_c" type="number" inputmode="decimal" step="0.1" placeholder="Only if measured"></label>
+      <label>Humidity · %<input id="meta-relative_humidity_pct" type="number" inputmode="decimal" min="0" max="100" placeholder="Only if measured"></label>
+    </div>
+    <label>Notes<input id="meta-notes" autocomplete="off" placeholder="Handling deviations, reference identity"></label>
+  </div>
+  <div id="details-error" class="card note bad hidden"></div>
+  <div class="stack">
+    <button id="details-run">Analyse on the Mac</button>
+    <button class="secondary" id="details-back">Back to application time</button>
+  </div>
+</section>
+
+<section id="screen-analysing" class="screen hidden">
+  <div class="card stack">
+    <h2>Analysing on the Mac</h2>
+    <ul class="checks" id="analysis-list"></ul>
+    <progress></progress>
+    <p class="small" id="analysis-text" role="status"></p>
+  </div>
+</section>
+
+<section id="screen-result" class="screen hidden">
+  <div class="seg" id="result-tabs"></div>
+  <div id="result-failed" class="card note bad hidden"></div>
+  <div id="result-body" class="stack">
+    <div class="card stack">
+      <h2 id="result-title"></h2>
+      <div class="status-chip" id="result-status"></div>
+      <div class="metrics">
+        <div class="metric"><span>Early persistence estimate</span><strong id="r-early"></strong><small id="r-early-cap"></small></div>
+        <div class="metric"><span>Measured endpoint</span><strong id="r-endpoint"></strong><small id="r-endpoint-cap"></small></div>
+        <div class="metric"><span>Absolute comparison error</span><strong id="r-error"></strong><small>Optical contrast · camera units (DN)</small></div>
+      </div>
+    </div>
+    <div class="card stack">
+      <h2>Optical development</h2>
+      <div class="small">Grey-normalized contrast · DN</div>
+      <div><canvas id="r-chart" role="img" aria-label="Measured test and control contrast over time"></canvas></div>
+      <div class="legend"><span style="--c:#c2185b">Measured test</span><span style="--c:#1565c0" class="dotted">Measured control / reference</span><span style="--c:#6b6b6b" class="dashed">Early persistence estimate</span><span style="--c:#696969" class="tick">Screened-out times</span></div>
+      <p class="small" id="r-chart-note"></p>
+    </div>
+    <div class="card stack">
+      <h2 id="r-quality-title">Recording checks</h2>
+      <p id="r-quality" class="small"></p>
+      <ul id="r-warnings" class="warnings"></ul>
+      <details><summary class="small">Limitations (from the analysis)</summary><ul id="r-limits" class="small"></ul></details>
+    </div>
+    <div class="card stack">
+      <h2>Analysis settings</h2>
+      <ul class="checks" id="r-settings"></ul>
+    </div>
+    <a class="button" id="r-zip" download>Download ZIP</a>
+  </div>
+  <div class="card stack">
+    <h2>Recording details</h2>
+    <div id="r-recompressed" class="card note warn hidden"></div>
+    <ul class="checks" id="r-recording"></ul>
+  </div>
+  <div class="card note warn"><b>Research prototype. Not a diagnostic test.</b> Forecasting models are validated only on simulated data.</div>
+  <div class="stack">
+    <button class="secondary" id="r-new">Analyse this video again</button>
+    <button class="secondary" id="r-home">Back to start</button>
+  </div>
+</section>
+
 </main>
 <footer class="disclaimer">Research prototype. Not a diagnostic test. Forecasting models are validated only on simulated data.</footer>
 <script src="/static/mobile.js__TOKEN_QUERY__"></script>
 <script src="/static/regions.js__TOKEN_QUERY__"></script>
+<script src="/static/result.js__TOKEN_QUERY__"></script>
 </body>
 </html>

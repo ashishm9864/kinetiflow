@@ -16,7 +16,7 @@ decisions below and this file, then carry on from "Next".
 | IRIS scope update (brief section 11) | added to the brief | step 1 commit | camera-app path for everything; B is a stretch goal |
 | IRIS 1. Test 1 fixes, `--lan --http` | done; phone test 1 results not received yet | see git log ("IRIS step 1") | HTTP mode tested end to end on the Mac |
 | IRIS 2. D. Regions on the phone | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 2") | two cassettes by default |
-| IRIS 3. E. Analysis and result | not started | — | |
+| IRIS 3. E. Analysis and result | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 3") | equivalence test passes |
 | IRIS 4. Upload reliability | not started | — | chunked, resumable, recompression warning |
 | IRIS 5. Fair readiness | not started | — | launcher, checklist, explainer |
 | IRIS 6. F. Replay | not started | — | |
@@ -103,9 +103,18 @@ Check with `git diff 7fd0b6e -- <those files>` before every commit.
   fine adjust, Cassette B copies A's grey patch, template save, application time with slider,
   steps and the nearby-frame strip.
 
+- 2026-11-19: IRIS step 3 (feature E): `run_analysis` in `server.py` now holds the desktop
+  page's analysis-and-ZIP code unchanged and serves both pages; phone routes
+  `/api/m/runs/<id>/analyze`, `/api/m/runs/<id>/result/<job>`, `/api/m/runs`, `/api/m/profile`;
+  `recording_profile.json` with the NS1 (900 s) and pilot (1200 s) presets; `static/result.js`.
+  Equivalence test: on a synthetic video the desktop and phone paths give a byte-identical
+  `trace.csv` and a `summary.json` identical except `analysis_utc` and `source_path`, in the
+  same folder layout. Checked in headless Chrome on the remaining real MP4: run details, analysis,
+  result with chart, warnings and ZIP download.
+
 ## Next
 
-- IRIS step 3: feature E (analysis and result).
+- IRIS step 4: upload reliability (chunked, resumable; recompression warning).
 
 ## Waiting on you
 
