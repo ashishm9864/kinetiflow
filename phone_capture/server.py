@@ -45,6 +45,7 @@ RECORDING_METHODS = {"phone_camera_app": "Phone camera app (native)",
 MAX_UPLOAD_BYTES = 4 * 1024**3
 TOKEN_COOKIE = "kf_token"
 TOKEN_HEADER = "X-KinetiFlow-Token"
+LAN_BIND = "0.0.0.0"         # all addresses in LAN mode (tests replace this with 127.0.0.1)
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml"}
 
@@ -248,6 +249,7 @@ class PilotHandler(BaseHTTPRequestHandler):
             return self.phone_page()
         if path == "/api/ping":
             return self.json_response({"ok": True, "https": self.server.https, "lan": self.server.lan_info is not None,
+                                       "certificate_available": bool((self.server.lan_info or {}).get("ca_path")),
                                        "max_upload_bytes": self.server.max_upload_bytes})
         if path.startswith("/api/m/runs/"):
             return self.phone_run_status(path.removeprefix("/api/m/runs/"))
@@ -491,7 +493,7 @@ def make_server(args, lan_dir: Path = lan.LAN_DIR):
     lan_info = {"phone_url": phone_url, "https": not args.http, "address": ip,
                 "max_upload_gb": args.max_upload_gb, "qr_svg": lan.qr_svg(phone_url),
                 "ca_path": str(ca) if ca else None}
-    server = PilotServer(("0.0.0.0", args.port), args.output, token=token,
+    server = PilotServer((LAN_BIND, args.port), args.output, token=token,
                          max_upload_bytes=max_bytes, lan_info=lan_info)
     if cert:
         server.enable_https(cert, key)

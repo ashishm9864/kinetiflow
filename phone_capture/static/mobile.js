@@ -48,6 +48,7 @@ function detectCapabilities() {
 
 function showCapabilities(caps) {
   const rows = [
+    ['Phone camera app path', true],
     ['Secure connection (HTTPS)', caps.secureContext],
     ['Camera access from the page', caps.camera && caps.secureContext],
     ['In-app recording (MediaRecorder)', caps.mediaRecorder && caps.recordingTypes.length > 0],
@@ -226,8 +227,10 @@ async function start() {
   try {
     const info = await api('/api/ping');
     STATE.maxUploadBytes = info.max_upload_bytes || STATE.maxUploadBytes;
-    const how = info.https ? 'over HTTPS' : 'over plain HTTP (use the phone camera app; in-app recording needs HTTPS)';
-    setNote($('connection'), `Connected to the Mac ${how}.`, info.https ? 'ok' : 'warn');
+    // Plain HTTP is a supported mode: the phone camera app path needs nothing more.
+    const how = info.https ? 'over HTTPS' : 'over plain HTTP. The phone camera app path works fully';
+    setNote($('connection'), `Connected to the Mac ${how}.`, 'ok');
+    $('cert-card').classList.toggle('hidden', !info.certificate_available);
   } catch (error) {
     setNote($('connection'), 'Cannot reach the Mac: ' + error.message +
       ' Check that the phone and Mac are on the same Wi-Fi and the server is running.', 'bad');

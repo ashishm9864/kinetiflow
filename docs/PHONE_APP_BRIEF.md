@@ -198,3 +198,52 @@ Don't wait for my OK between features unless you need something from me (passwor
 ## 10. Start now
 
 Do section 1 (progress file), then Step 1 (git), then Step 2 (application-time check). Report and wait for me after Step 2.
+## 11. Update 19 Nov: scope for IRIS
+
+This section updates the brief (added 19 Nov 2026 from the team's message). Where it differs from sections 3 and 6, this section wins.
+
+### Scope decision for IRIS
+
+- Recording uses the phone's own camera app (feature C) for everything, including the NS1 study. This is the supported path.
+- In-app recording (B) is a stretch goal only. See step 7 below.
+
+### Do these in order
+
+Commit after each one, update the progress file, give a plain-English summary, and keep going without waiting unless a phone test or a decision is needed.
+
+1. Fix anything test 1 showed. Make sure `--lan --http` fully supports the camera-app path on both iPhone and Android, with the token still required. If the received video was recompressed (iOS "Compressing…", or a lower bitrate or resolution than the phone recorded), see step 4.
+2. Feature D: regions on the phone (as in section 6).
+   - Show frames as JPEG. The user drags the four regions with a finger: test zone, control/reference zone, clear membrane background, grey reference patch. Same four regions and coordinate convention as the desktop tool.
+   - Confirm or adjust the application time from frames around it.
+   - Two-cassette workflow first: our stand films two cassettes in one video. Make "Cassette A + Cassette B" the default, with Cassette B optional.
+   - "Save as template" / "Use saved template": fractions of the frame, one per device + stand, with an overlay to confirm.
+3. Feature E: result on the phone (as in section 6).
+   - Run the existing analysis in a background thread; the phone polls for status.
+   - Show for each cassette: contrast vs time (canvas), existing quality warnings in plain words, existing endpoint and window outputs, recording details, the disclaimer, Download ZIP.
+   - Show only what the existing code outputs. No new calls, thresholds or "positive/negative" labels.
+   - Save in exactly the desktop layout plus `recording_settings.json` (SHA-256, size, duration, codec, bitrate, resolution, fps, phone and browser, and which path recorded it).
+4. Upload reliability (real files are about 2 GB).
+   - Chunked upload with per-chunk retry. If the connection drops, re-selecting the same file resumes from the chunks the Mac already has (file identified by name + size + first/last chunk hash).
+   - Show transferred MB, speed and time remaining.
+   - Compare the received file with the profile. If bitrate is under 10 Mbit/s, resolution is below 1080p, or it was transcoded on the phone, show an amber warning on the result: "Video was recompressed by the phone: fine for demos, not for study data". Record this in `recording_settings.json`.
+   - Find out from the iPhone tests whether "Choose existing video" via Photos recompresses, and whether picking from the Files app avoids it. Document the method that gives the original file.
+   - The app never deletes or moves an original recording.
+5. Fair readiness.
+   - A double-click launcher `phone_capture/Start KinetiFlow Phone.command` that starts LAN mode (HTTPS if the certificate is set up, otherwise HTTP) and keeps the Mac awake while the server runs (e.g. `caffeinate -w <server pid>`).
+   - Clear message on the Mac page if the Mac isn't on any network, or if the IP changed since the QR code was made.
+   - `phone_capture/FAIR_CHECKLIST.md`: one-page setup and demo script for the booth (charging, hotspot, start the server, connect the phone, the demo run, what to do if something fails, falling back to the desktop flow).
+   - `docs/HOW_THE_PHONE_APP_WORKS.md`: plain-English explanation for the team to answer judges: why the analysis runs on the Mac (same validated, pre-registered code, so phone results equal research results); what each file does; what the phone does and what the Mac does; the security measures (token, local network only, certificate); known limits (the Mac is required; iPhone camera locks; no diagnosis); next steps (on-device analysis, validated against this version).
+6. Feature F: replay demo. Animate the saved contrast trace at ~30× beside the video frames, using one of the remaining MP4s or a new camera-app recording. Saved outputs only, no re-analysis.
+7. Stretch: in-app recording (B). Start only after steps 1–6 are committed and tested; stop at 6 pm IST on 20 Nov regardless.
+   - Build it as in section 6 (5 s chunks uploaded during recording, settings check, pre-flight checks, "Sample applied" button, Wake Lock, auto-stop), hidden behind an `--experimental-recorder` flag and labelled "Experimental, demo/pilot only".
+   - Requires HTTPS. On Android without the certificate, document the Chrome flag route (chrome://flags, "Insecure origins treated as secure", add `http://<mac-ip>:8765`) as a test-only workaround.
+   - It counts as working only after the stopwatch timing check passes on the iPhone 17. If not by the cutoff, leave it behind the flag, write down exactly what works and what doesn't in the progress file and `PHONE_APP.md`, and call it future work.
+8. Finish.
+   - Run the full test suite.
+   - Update the "Tested on" table, README link, `PHONE_APP.md` and `docs/ai_log/claude_code.md`.
+   - Final summary: what works, what's tested on which phone, known limits, and the exact commands to start it at the fair.
+   - Don't merge into `main` or `ns1-series` and don't push. Ask first.
+
+### Still applies
+
+No analysis maths changes. No diagnosis claims. Offline. Never commit certificates, keys, tokens or the paper PDF. All tests pass. When a phone test is needed, give exact numbered steps and say which phone to use.

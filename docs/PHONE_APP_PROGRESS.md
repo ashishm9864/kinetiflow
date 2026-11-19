@@ -13,11 +13,16 @@ decisions below and this file, then carry on from "Next".
 | Housekeeping | done | `065fc59` | brief moved to `docs/`, plan notes to `docs/ai_log/` |
 | A. LAN mode + token | done (Mac-side tests); **phone test pending** | `428b833` | HTTPS needs `mkcert -install` (user) |
 | C. Native-camera path | done (Mac-side tests); **phone test pending** | see git log ("Phone app C") | avconvert remux path tested; ffmpeg path needs Rosetta |
-| D. Regions on the phone | not started | — | |
-| E. Analysis and result | not started | — | |
-| B. In-app recorder | not started | — | stop by the evening of 20 Nov if not passing |
-| Timing check | not started | — | |
-| F. Replay | not started | — | drop first if short on time |
+| IRIS scope update (brief section 11) | added to the brief | step 1 commit | camera-app path for everything; B is a stretch goal |
+| IRIS 1. Test 1 fixes, `--lan --http` | done; phone test 1 results not received yet | see git log ("IRIS step 1") | HTTP mode tested end to end on the Mac |
+| IRIS 2. D. Regions on the phone | not started | — | two cassettes by default |
+| IRIS 3. E. Analysis and result | not started | — | |
+| IRIS 4. Upload reliability | not started | — | chunked, resumable, recompression warning |
+| IRIS 5. Fair readiness | not started | — | launcher, checklist, explainer |
+| IRIS 6. F. Replay | not started | — | |
+| IRIS 7. B. In-app recorder (stretch) | not started | — | behind `--experimental-recorder`; stop 6 pm IST 20 Nov |
+| Timing check | not started | — | only for B |
+| IRIS 8. Finish | not started | — | no merge, no push |
 
 ## Reference for "NS1 code unchanged"
 
@@ -84,11 +89,17 @@ Check with `git diff 7fd0b6e -- <those files>` before every commit.
   exact iOS version from the user agent" is not available; `recording_settings.json` stores the
   user agent, the reported OS token and Safari's `Version/` (which tracks the iOS major version).
 
+- 2026-11-19: scope update for IRIS added to the brief as section 11. Step 1: phone test 1
+  results not received yet, so nothing to fix from it. `--lan --http` checked end to end
+  (token required, phone page, camera-app upload from an Android user agent, preparation);
+  the phone page no longer marks plain HTTP as a problem and hides the certificate card when
+  there is no certificate. The LAN bind address is a constant tests can replace.
+
 ## Next
 
-- After the phone test: feature D (regions on the phone), then E.
+- IRIS step 2: feature D (regions on the phone).
 
 ## Waiting on you
 
-- One-time Mac setup (Rosetta, `mkcert -install`), certificate on the iPhone, and phone test 1
-  (steps in the chat message of 19 Nov).
+- Nothing blocking. Phone test 1 (and the Mac setup: Rosetta, `mkcert -install`) is folded into
+  the combined phone test after step 6.

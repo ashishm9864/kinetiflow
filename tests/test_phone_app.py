@@ -340,3 +340,33 @@ def test_user_agent_parsing():
     android = recording.device_from_user_agent(
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36")
     assert android["platform"] == "Android" and android["android_version"] == "14"
+
+
+# ------------------------------------------------------------------ IRIS step 1: --lan --http supports the camera-app path
+
+def test_lan_http_mode_serves_the_camera_app_path_with_token(monkeypatch):
+    monkeypatch.setattr(server_module, "LAN_BIND", "127.0.0.1")       # never bind a real network address in tests
+    with tempfile.TemporaryDirectory() as temp:
+        args = server_module.parse_args(["--lan", "--http", "--lan-ip", "192.168.1.50", "--port", "0",
+                                         "--output", str(Path(temp) / "runs")])
+        server, phone_url, mac_url = server_module.make_server(args, lan_dir=Path(temp) / "lan")
+        assert phone_url.startswith("http://192.168.1.50:") and "/m?t=" in phone_url
+        token = phone_url.split("?t=")[1]
+        assert not server.https and server.token == token
+        with running(server):
+            url = f"http://127.0.0.1:{server.server_port}"
+            assert status(url + "/m")[0] == 403                                   # token still required
+            assert status(url + "/api/m/upload", data=b"x", method="POST")[0] == 403
+            code, headers, body = status(url + "/m?t=" + token)
+            assert code == 200 and b"Use phone camera app" in body
+            assert "Secure" not in headers["Set-Cookie"]                           # plain HTTP: no Secure flag
+            ping = json.loads(status(url + "/api/ping", headers={"X-KinetiFlow-Token": token})[2])
+            assert ping == {**ping, "https": False, "lan": True, "certificate_available": False}
+            assert status(url + "/ca?t=" + token)[0] == 404                       # nothing to install
+            video = make_video(Path(temp) / "clip.mp4").read_bytes()
+            code, _, body = phone_upload(url, video, name="VID_20261119.mp4", token=token,
+                                         ua="Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/130.0 Mobile Safari/537.36")
+            assert code == 200, body
+            settings = wait_for_preparation(url, json.loads(body)["run_id"], token=token)
+            assert settings["preparation"]["status"] == "ready"
+            assert settings["device"]["platform"] == "Android"
