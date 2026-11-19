@@ -77,8 +77,85 @@
   </div>
 </section>
 
+<section id="screen-regions" class="screen hidden">
+  <div id="region-status" class="card note hidden" role="status"></div>
+  <div class="card stack">
+    <div class="seg" id="cassette-tabs">
+      <button data-pos="A">Cassette A</button><button data-pos="B">Cassette B (optional)</button>
+    </div>
+    <div class="toolbar" id="region-tools">
+      <button data-tool="zoom">Zoom</button><button data-tool="test">Test</button><button data-tool="control">Control</button><button data-tool="background">Backgr.</button><button data-tool="grey">Grey</button>
+    </div>
+    <p class="small" id="region-hint"></p>
+    <div class="viewer"><canvas id="region-canvas" aria-label="First video frame with the measurement regions"></canvas></div>
+    <div class="small" id="frame-info"></div>
+    <div class="row"><button class="secondary" id="view-whole">Whole frame</button><button class="secondary" id="region-clear">Clear this cassette</button></div>
+    <div id="region-toast" class="card note hidden" role="status"></div>
+    <div id="region-problems" class="card note bad hidden"></div>
+    <ul id="region-list" class="checks"></ul>
+    <details id="nudge">
+      <summary class="small">Fine adjust: <span id="nudge-target"></span></summary>
+      <div class="nudge-grid">
+        <button class="secondary" data-n="0,-1,0,0">Up</button><button class="secondary" data-n="-1,0,0,0">Left</button>
+        <button class="secondary" data-n="1,0,0,0">Right</button><button class="secondary" data-n="0,1,0,0">Down</button>
+        <button class="secondary" data-n="0,0,-1,0">Narrower</button><button class="secondary" data-n="0,0,1,0">Wider</button>
+        <button class="secondary" data-n="0,0,0,-1">Shorter</button><button class="secondary" data-n="0,0,0,1">Taller</button>
+      </div>
+      <label>Step<select id="nudge-step"><option value="1">1 pixel</option><option value="5">5 pixels</option><option value="20">20 pixels</option></select></label>
+    </details>
+    <p class="small">Same four regions as the desktop page: test line, control (or reference) zone, clear membrane
+      background, and the grey reference patch. Boxes of one cassette must not overlap; both cassettes may share
+      the grey patch.</p>
+  </div>
+  <div class="card stack">
+    <h2>Template for this stand</h2>
+    <p class="small hidden" id="template-none">No saved templates yet. After marking the regions once, save them here.</p>
+    <div class="stack hidden" id="template-use-row">
+      <select id="template-select" aria-label="Saved template"></select>
+      <button class="secondary" id="template-use">Use saved template</button>
+    </div>
+    <details>
+      <summary class="small">Save these regions as a template</summary>
+      <label>Device<input id="template-device" autocomplete="off"></label>
+      <label>Stand<input id="template-stand" autocomplete="off"></label>
+      <button class="secondary" id="template-save">Save as template</button>
+      <p class="small">Stored on the Mac as fractions of the frame, one per device + stand. Using it draws the
+        boxes on this frame so you can check them before going on.</p>
+    </details>
+  </div>
+  <div class="stack">
+    <button id="regions-next">Next: application time</button>
+    <button class="secondary" id="regions-back">Back</button>
+  </div>
+</section>
+
+<section id="screen-apptime" class="screen hidden">
+  <div class="card stack">
+    <h2>When was the liquid applied?</h2>
+    <div class="seg" id="apptime-tabs"><button data-pos="A">Cassette A</button><button data-pos="B">Cassette B</button></div>
+    <p class="small">Find the first frame where the liquid touches the sample well. Drag on the picture to zoom,
+      tap a nearby frame to jump to it.</p>
+    <div class="viewer"><canvas id="apptime-canvas" aria-label="Video frame"></canvas></div>
+    <div class="timebig" id="apptime-now" role="status"></div>
+    <input type="range" id="apptime-slider" min="0" max="60" step="0.1" value="0" aria-label="Time in the video">
+    <div class="row steps" id="apptime-steps">
+      <button class="secondary" data-dt="-1">−1 s</button><button class="secondary" data-dt="-0.1">−0.1 s</button>
+      <button class="secondary" data-dt="0.1">+0.1 s</button><button class="secondary" data-dt="1">+1 s</button>
+    </div>
+    <div class="strip" id="apptime-strip"></div>
+    <div class="row"><button class="secondary" id="apptime-whole">Whole frame</button><button class="secondary" id="apptime-cassette">Cassette close-up</button></div>
+    <button id="apptime-set">Set as application time</button>
+    <ul class="checks" id="apptime-list"></ul>
+  </div>
+  <div class="stack">
+    <button id="apptime-next">Next: run details</button>
+    <button class="secondary" id="apptime-back">Back to regions</button>
+  </div>
+</section>
+
 </main>
 <footer class="disclaimer">Research prototype. Not a diagnostic test. Forecasting models are validated only on simulated data.</footer>
 <script src="/static/mobile.js__TOKEN_QUERY__"></script>
+<script src="/static/regions.js__TOKEN_QUERY__"></script>
 </body>
 </html>

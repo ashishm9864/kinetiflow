@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(HERE))
 import lan  # noqa: E402  (phone_capture/lan.py)
 import recording  # noqa: E402  (phone_capture/recording.py)
+import regions  # noqa: E402  (phone_capture/regions.py)
 
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 RECORDING_METHODS = {"phone_camera_app": "Phone camera app (native)",
@@ -66,6 +67,8 @@ class PilotServer(ThreadingHTTPServer):
         self.lan_info = lan_info            # set only in LAN mode
         self.https = False
         self.preparing: set[str] = set()    # phone runs whose video is being checked/prepared
+        # Phone-app state that is not a recording (templates, unfinished uploads): data/phone_app/.
+        self.state_dir = self.output_root.parent / "phone_app"
 
     # ------------------------------------------------------------ phone runs
 
@@ -77,6 +80,15 @@ class PilotServer(ThreadingHTTPServer):
         if recording.read_settings(folder) is None:
             raise ValueError("Unknown run.")
         return folder
+
+    def analysis_source(self, run_id: str) -> tuple[Path, dict]:
+        """The file the analysis reads for this run (the original, or its prepared copy) and its settings."""
+        folder = self.run_folder(run_id)
+        settings = recording.read_settings(folder)
+        name = settings.get("preparation", {}).get("analysis_file")
+        if settings.get("preparation", {}).get("status") != "ready" or not name:
+            raise ValueError("The video is not ready yet.")
+        return folder / name, settings
 
     def start_preparation(self, run_id: str) -> None:
         with self.lock:
@@ -251,8 +263,8 @@ class PilotHandler(BaseHTTPRequestHandler):
             return self.json_response({"ok": True, "https": self.server.https, "lan": self.server.lan_info is not None,
                                        "certificate_available": bool((self.server.lan_info or {}).get("ca_path")),
                                        "max_upload_bytes": self.server.max_upload_bytes})
-        if path.startswith("/api/m/runs/"):
-            return self.phone_run_status(path.removeprefix("/api/m/runs/"))
+        if path.startswith("/api/m/"):
+            return self.phone_api_get(path.removeprefix("/api/m/"), parse_qs(urlsplit(self.path).query))
         if path == "/manifest.webmanifest":
             return self.manifest()
         if path.startswith("/static/"):
@@ -301,6 +313,8 @@ class PilotHandler(BaseHTTPRequestHandler):
                 return self.analyze()
             if path == "/api/m/upload":
                 return self.phone_upload()
+            if path == "/api/m/templates":
+                return self.phone_save_template()
             self.json_response({"error": "Not found"}, 404)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             self.json_response({"error": str(exc)}, 400)
@@ -376,6 +390,49 @@ class PilotHandler(BaseHTTPRequestHandler):
         recording.write_settings(folder, settings)
         self.server.start_preparation(run_id)
         self.json_response({"run_id": run_id, "bytes": saved["bytes"], "sha256": saved["sha256"]})
+
+    def phone_api_get(self, path: str, query: dict):
+        """GET routes of the phone app below /api/m/."""
+        one = lambda name, default=None: query.get(name, [default])[0]
+        try:
+            parts = path.split("/")
+            if parts[0] == "runs" and len(parts) == 2:
+                return self.phone_run_status(parts[1])
+            if parts[0] == "runs" and len(parts) == 3 and parts[2] == "frame":
+                return self.phone_frame(parts[1], one("t"), one("w"), one("crop"), one("q"))
+            if path == "templates":
+                width, height = int(one("width", "0")), int(one("height", "0"))
+                if width <= 0 or height <= 0:
+                    raise ValueError("Give the frame width and height.")
+                return self.json_response({"templates": regions.templates_for_frame(self.server.state_dir, width, height)})
+        except ValueError as exc:
+            return self.json_response({"error": str(exc)}, 400)
+        self.json_response({"error": "Not found"}, 404)
+
+    # ------------------------------------------------------------ phone app: regions (feature D)
+
+    def phone_frame(self, run_id, t, max_width, crop, quality):
+        """One video frame as JPEG. Header X-Frame-Time gives its time in the video (seconds)."""
+        source, _ = self.server.analysis_source(run_id)
+        frame, time_s = regions.frame_at(source, None if t in (None, "") else float(t))
+        crop_rect = [float(v) for v in crop.split(",")] if crop else None
+        if crop_rect is not None and len(crop_rect) != 4:
+            raise ValueError("crop needs x,y,width,height.")
+        payload = regions.jpeg(frame, max_width=int(max_width) if max_width else None, crop=crop_rect,
+                               quality=min(95, max(40, int(quality or 85))))
+        self.send_bytes(payload, "image/jpeg", headers={
+            "X-Frame-Time": f"{time_s:.6f}", "X-Frame-Size": f"{frame.shape[1]}x{frame.shape[0]}",
+            "Access-Control-Expose-Headers": "X-Frame-Time, X-Frame-Size"})
+
+    def phone_save_template(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= 65536:
+            raise ValueError("Template data missing or too large.")
+        body = json.loads(self.rfile.read(length))
+        template = regions.save_template(self.server.state_dir, device=body.get("device"), stand=body.get("stand"),
+                                         width=int(body["width"]), height=int(body["height"]),
+                                         cassettes=body.get("cassettes"))
+        self.json_response(template)
 
     def phone_run_status(self, run_id: str):
         try:

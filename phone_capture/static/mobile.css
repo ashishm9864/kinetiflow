@@ -49,3 +49,27 @@ progress { width: 100%; height: 10px; accent-color: var(--accent); }
 .file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 ol.small { padding-left: 20px; }
 ol.small li { margin: 4px 0; }
+/* Segmented control (Cassette A / B) and tool chips */
+.seg { display: flex; border: 1px solid #c8c8c8; border-radius: 10px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: var(--panel); color: var(--accent); min-height: 44px; font-size: 15px; }
+.seg button + button { border-left: 1px solid #c8c8c8; }
+.seg button.on { background: var(--accent); color: #fff; }
+.toolbar { display: flex; gap: 6px; flex-wrap: wrap; }
+.toolbar button { width: auto; flex: 1 1 0; min-width: 0; min-height: 44px; padding: 6px 4px; font-size: 14px;
+  background: var(--panel); color: var(--accent); border: 1px solid #c8c8c8; border-bottom: 4px solid #c8c8c8; }
+.toolbar button.on { background: #ececec; font-weight: 700; border-color: var(--accent); }
+/* Frame viewer */
+.viewer { display: flex; justify-content: center; background: #222; border-radius: 8px; overflow: hidden; }
+.viewer canvas { display: block; touch-action: none; }
+.nudge-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 6px; margin: 10px 0; }
+.nudge-grid button { min-height: 44px; padding: 4px; font-size: 13px; }
+.checks li[onclick], .checks li { cursor: pointer; }
+/* Application time */
+.timebig { font-size: 20px; font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; }
+input[type=range] { padding: 0; min-height: 36px; border: 0; background: transparent; }
+.steps button { min-height: 46px; padding: 6px; }
+.strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.strip figure { margin: 0; flex: 0 0 31%; text-align: center; cursor: pointer; }
+.strip .thumb { background: #222; border-radius: 6px; min-height: 60px; overflow: hidden; }
+.strip img { width: 100%; display: block; }
+.strip figcaption { font-size: 11px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }

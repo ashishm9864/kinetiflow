@@ -15,7 +15,7 @@ decisions below and this file, then carry on from "Next".
 | C. Native-camera path | done (Mac-side tests); **phone test pending** | see git log ("Phone app C") | avconvert remux path tested; ffmpeg path needs Rosetta |
 | IRIS scope update (brief section 11) | added to the brief | step 1 commit | camera-app path for everything; B is a stretch goal |
 | IRIS 1. Test 1 fixes, `--lan --http` | done; phone test 1 results not received yet | see git log ("IRIS step 1") | HTTP mode tested end to end on the Mac |
-| IRIS 2. D. Regions on the phone | not started | — | two cassettes by default |
+| IRIS 2. D. Regions on the phone | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 2") | two cassettes by default |
 | IRIS 3. E. Analysis and result | not started | — | |
 | IRIS 4. Upload reliability | not started | — | chunked, resumable, recompression warning |
 | IRIS 5. Fair readiness | not started | — | launcher, checklist, explainer |
@@ -95,9 +95,17 @@ Check with `git diff 7fd0b6e -- <those files>` before every commit.
   the phone page no longer marks plain HTTP as a problem and hides the certificate card when
   there is no certificate. The LAN bind address is a constant tests can replace.
 
+- 2026-11-19: IRIS step 2 (feature D): `phone_capture/regions.py`, `static/regions.js`, routes
+  `/api/m/runs/<id>/frame` and `/api/m/templates`. Frames are read with OpenCV by seeking 2 s
+  early and reading forward; on the remaining real MP4 a seek gives the same pixels and
+  timestamp as sequential reading. Checked in headless Chrome with an iPhone-sized screen (CDP
+  script in the session scratchpad): upload, zoom, four regions by touch drag (exact pixels),
+  fine adjust, Cassette B copies A's grey patch, template save, application time with slider,
+  steps and the nearby-frame strip.
+
 ## Next
 
-- IRIS step 2: feature D (regions on the phone).
+- IRIS step 3: feature E (analysis and result).
 
 ## Waiting on you
 

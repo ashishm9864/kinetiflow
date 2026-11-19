@@ -237,4 +237,5 @@ async function start() {
   }
 }
 
-start();
+// All scripts (mobile.js, regions.js, …) have loaded by DOMContentLoaded.
+window.addEventListener('DOMContentLoaded', start);

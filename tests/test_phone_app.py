@@ -370,3 +370,98 @@ def test_lan_http_mode_serves_the_camera_app_path_with_token(monkeypatch):
             settings = wait_for_preparation(url, json.loads(body)["run_id"], token=token)
             assert settings["preparation"]["status"] == "ready"
             assert settings["device"]["platform"] == "Android"
+
+
+# ------------------------------------------------------------------ D: regions on the phone
+
+regions = server_module.regions
+ROIS_A = {"test": [20, 20, 40, 10], "control": [20, 50, 40, 10], "background": [70, 20, 30, 20], "grey": [100, 80, 50, 30]}
+
+
+def upload_ready_run(url, temp, token=TOKEN, **video):
+    data = make_video(temp / "clip.mp4", **video).read_bytes()
+    code, _, body = phone_upload(url, data, name="clip.mp4", token=token)
+    assert code == 200, body
+    run_id = json.loads(body)["run_id"]
+    return run_id, wait_for_preparation(url, run_id, token=token)
+
+
+def test_frame_route_gives_jpeg_with_the_analysis_timestamp():
+    import cv2
+    import numpy as np
+    with lan_server() as (url, temp):
+        run_id, _ = upload_ready_run(url, temp)
+        headers = {"X-KinetiFlow-Token": TOKEN}
+        code, h, body = status(f"{url}/api/m/runs/{run_id}/frame", headers=headers)
+        assert code == 200 and h["Content-Type"] == "image/jpeg" and body[:2] == b"\xff\xd8"
+        assert h["X-Frame-Size"] == "160x120" and float(h["X-Frame-Time"]) == 0.0
+        code, h, body = status(f"{url}/api/m/runs/{run_id}/frame?t=1.25&w=80&crop=10,10,100,60", headers=headers)
+        assert code == 200 and float(h["X-Frame-Time"]) == pytest.approx(1.3)   # first frame at or after 1.25 s (10 fps)
+        image = cv2.imdecode(np.frombuffer(body, np.uint8), cv2.IMREAD_COLOR)
+        assert image.shape[:2] == (48, 80)                                        # 100 x 60 crop scaled to 80 wide
+        assert status(f"{url}/api/m/runs/{'0' * 32}/frame", headers=headers)[0] == 400
+        assert status(f"{url}/api/m/runs/{run_id}/frame")[0] == 403                # token required
+
+
+def test_frame_at_matches_sequential_reading():
+    import cv2
+    import numpy as np
+    with tempfile.TemporaryDirectory() as temp:
+        path = make_video(Path(temp) / "clip.mp4", frames=60)
+        cap = cv2.VideoCapture(str(path))
+        frames = []
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            frames.append((cap.get(cv2.CAP_PROP_POS_MSEC) / 1000, frame))
+        cap.release()
+        for wanted in (0.0, 0.05, 2.0, 3.33, 5.9, 99.0):
+            frame, t = regions.frame_at(path, wanted)
+            index = min(range(len(frames)), key=lambda i: abs(frames[i][0] - t))
+            assert frames[index][0] == pytest.approx(t)
+            assert np.array_equal(frames[index][1], frame)
+            assert t >= min(wanted, frames[-1][0]) - 1e-6
+
+
+def test_cassette_regions_are_checked_like_the_analysis():
+    assert regions.validate_cassette(ROIS_A, 160, 120)["test"] == (20, 20, 40, 10)
+    with pytest.raises(ValueError, match="overlap"):
+        regions.validate_cassette({**ROIS_A, "control": [30, 25, 10, 10]}, 160, 120)
+    with pytest.raises(ValueError, match="inside"):
+        regions.validate_cassette({**ROIS_A, "grey": [140, 80, 50, 30]}, 160, 120)
+    with pytest.raises(ValueError, match="whole-pixel"):
+        regions.validate_cassette({**ROIS_A, "grey": [100, 80, 50.5, 30]}, 160, 120)
+    with pytest.raises(ValueError, match="missing"):
+        regions.validate_cassette({k: v for k, v in ROIS_A.items() if k != "grey"}, 160, 120)
+
+
+def test_template_fractions_round_trip_and_rescale():
+    rois = {"test": [431, 702, 87, 19], "control": [431, 640, 87, 19], "background": [431, 760, 87, 30],
+            "grey": [700, 1500, 120, 120]}
+    fractions = regions.to_fractions(rois, 1080, 1920)
+    assert regions.from_fractions(fractions, 1080, 1920) == rois                       # same frame size: identical
+    half = regions.from_fractions(fractions, 540, 960)                                 # other resolution: scaled
+    assert half["grey"] == [350, 750, 60, 60]
+    assert all(abs(a - b / 2) <= 0.5 for name in rois for a, b in zip(half[name], rois[name]))
+    back = regions.from_fractions(regions.to_fractions(half, 540, 960), 540, 960)
+    assert back == half
+
+
+def test_templates_are_saved_per_device_and_stand():
+    with lan_server() as (url, temp):
+        headers = {"X-KinetiFlow-Token": TOKEN, "Content-Type": "application/json"}
+        body = {"device": "iPhone 17", "stand": "Stand 1", "width": 160, "height": 120,
+                "cassettes": {"A": ROIS_A, "B": {**ROIS_A, "test": [20, 90, 40, 10]}}}
+        code, _, saved = status(url + "/api/m/templates", data=json.dumps(body).encode(), method="POST", headers=headers)
+        assert code == 200, saved
+        saved = json.loads(saved)
+        assert saved["orientation"] == "landscape" and saved["cassettes"]["A"]["test"] == [0.125, 20 / 120, 0.25, 10 / 120]
+        body["cassettes"]["A"] = {**ROIS_A, "test": [21, 20, 40, 10]}                   # same device + stand: replaced
+        assert status(url + "/api/m/templates", data=json.dumps(body).encode(), method="POST", headers=headers)[0] == 200
+        listing = json.loads(status(url + "/api/m/templates?width=320&height=240", headers=headers)[2])["templates"]
+        assert len(listing) == 1 and listing[0]["pixels"]["A"]["test"] == [42, 40, 80, 20]
+        assert (temp / "phone_app" / "templates.json").is_file()
+        bad = {**body, "cassettes": {"A": {**ROIS_A, "control": [25, 22, 10, 10]}}}
+        code, _, error = status(url + "/api/m/templates", data=json.dumps(bad).encode(), method="POST", headers=headers)
+        assert code == 400 and b"overlap" in error
