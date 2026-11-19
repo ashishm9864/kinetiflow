@@ -59,12 +59,15 @@
     <div id="upload-name" class="small"></div>
     <progress id="upload-progress" max="1" value="0"></progress>
     <div id="upload-text" class="small" role="status">Starting…</div>
-    <p class="small">Keep this screen open until the upload finishes.</p>
+    <p class="small">Keep this screen open until the upload finishes. If the connection drops, the upload
+      pauses and resumes from where it stopped.</p>
+    <p class="small hidden" id="upload-awake">This browser cannot keep the screen on by itself: set Auto-Lock to
+      Never for the upload (iPhone: Settings › Display &amp; Brightness › Auto-Lock), or tap the screen now and then.</p>
     <button id="upload-cancel" class="secondary">Cancel</button>
   </div>
   <div id="upload-error" class="card note bad hidden"></div>
   <div class="row hidden" id="upload-retry-row">
-    <button id="upload-retry">Retry</button><button id="upload-back" class="secondary">Back</button>
+    <button id="upload-retry">Resume</button><button id="upload-back" class="secondary">Back</button>
   </div>
 </section>
 
@@ -72,6 +75,7 @@
   <div id="prep-status" class="card note" role="status">Checking the video on the Mac…</div>
   <div class="card hidden" id="prep-details">
     <h2>Video received</h2>
+    <div id="prep-recompressed" class="card note warn hidden"></div>
     <ul id="prep-facts" class="checks"></ul>
     <details><summary class="small">What the Mac did</summary><ol id="prep-steps" class="small"></ol></details>
     <p class="small"><b>Back up this recording today</b> (Google Drive or an external drive).</p>
@@ -264,6 +268,7 @@
 
 </main>
 <footer class="disclaimer">Research prototype. Not a diagnostic test. Forecasting models are validated only on simulated data.</footer>
+<script src="/static/sha256.js__TOKEN_QUERY__"></script>
 <script src="/static/mobile.js__TOKEN_QUERY__"></script>
 <script src="/static/regions.js__TOKEN_QUERY__"></script>
 <script src="/static/result.js__TOKEN_QUERY__"></script>

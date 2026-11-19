@@ -602,3 +602,119 @@ def test_recording_profile_loads_validates_and_falls_back():
             assert fallback["profile_warning"] and fallback["presets"] == recording.DEFAULT_PROFILE["presets"]
         assert recording.load_profile(Path(temp) / "absent.json")["profile_warning"]
     recording.validate_profile(json.loads(json.dumps(recording.DEFAULT_PROFILE)))     # defaults are valid
+
+
+# ------------------------------------------------------------------ IRIS step 4: chunked, resumable uploads
+
+uploads_module = server_module.uploads
+
+
+def sha(data: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def begin_upload(url, data, chunk, name="IMG_0042.MOV", headers=None):
+    n = -(-len(data) // chunk)
+    body = {"name": name, "size": len(data), "type": "video/quicktime", "method": "phone_camera_app",
+            "first_sha256": sha(data[:chunk]), "last_sha256": sha(data[(n - 1) * chunk:])}
+    code, _, reply = status(url + "/api/m/uploads", data=json.dumps(body).encode(), method="POST",
+                            headers={"Content-Type": "application/json", **(headers or {"X-KinetiFlow-Token": TOKEN})})
+    assert code == 200, reply
+    return json.loads(reply)
+
+
+def put(url, upload_id, index, payload, digest=None):
+    return status(f"{url}/api/m/uploads/{upload_id}/chunks/{index}", data=payload, method="PUT",
+                  headers={"X-Chunk-SHA256": digest or sha(payload), "X-KinetiFlow-Token": TOKEN})
+
+
+def test_chunks_out_of_order_and_retried_reassemble_to_the_same_file(monkeypatch):
+    with lan_server() as (url, temp):
+        video = make_video(temp / "clip.mp4", frames=60).read_bytes()
+        chunk = 512
+        monkeypatch.setattr(uploads_module, "CHUNK_BYTES", chunk)
+        session = begin_upload(url, video, chunk)
+        n = session["n_chunks"]
+        assert n == -(-len(video) // chunk) > 3 and session["received"] == []
+        pieces = [video[i * chunk:(i + 1) * chunk] for i in range(n)]
+        order = list(range(n))[::-1]                                 # last chunk first
+        for index in order[:-1]:
+            assert put(url, session["upload_id"], index, pieces[index])[0] == 200
+        assert put(url, session["upload_id"], 3, pieces[3])[0] == 200                     # sent twice
+        code, _, reply = status(f"{url}/api/m/uploads/{session['upload_id']}/finish", data=b"", method="POST",
+                                headers={"X-KinetiFlow-Token": TOKEN})
+        assert code == 409 and json.loads(reply)["missing"] == [0]                         # reported, not skipped
+        again = begin_upload(url, video, chunk)                                            # same file chosen again
+        assert again["upload_id"] == session["upload_id"] and 0 not in again["received"] and len(again["received"]) == n - 1
+        assert put(url, session["upload_id"], 0, pieces[0])[0] == 200
+        code, _, reply = status(f"{url}/api/m/uploads/{session['upload_id']}/finish", data=b"", method="POST",
+                                headers={"X-KinetiFlow-Token": TOKEN})
+        assert code == 200, reply
+        result = json.loads(reply)
+        assert result["sha256"] == sha(video)
+        settings = wait_for_preparation(url, result["run_id"])
+        assert settings["original"]["sha256"] == sha(video) and settings["original"]["file"] == "original.mov"
+        assert settings["transfer"]["chunks"] == n and settings["transfer"]["chunks_sent_again"] == 1
+        assert (temp / "runs" / result["run_id"] / "original.mov").read_bytes() == video
+        assert not (temp / "phone_app" / "uploads" / session["upload_id"] / "video.part").exists()  # moved, not copied
+        # The finished file is recognised and not uploaded a second time.
+        assert begin_upload(url, video, chunk)["run_id"] == result["run_id"]
+
+
+def test_damaged_or_wrong_chunks_are_rejected(monkeypatch):
+    with lan_server() as (url, temp):
+        monkeypatch.setattr(uploads_module, "CHUNK_BYTES", 1000)
+        data = b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)) * 10
+        session = begin_upload(url, data, 1000)
+        code, _, reply = put(url, session["upload_id"], 0, data[:1000], digest=sha(b"something else"))
+        assert code == 400 and b"damaged" in reply
+        assert put(url, session["upload_id"], 0, data[:999])[0] == 400                    # wrong length
+        assert put(url, session["upload_id"], 99, data[:1000])[0] == 400                  # no such chunk
+        assert status(f"{url}/api/m/uploads/{session['upload_id']}/chunks/0", data=data[:1000], method="PUT",
+                      headers={"X-Chunk-SHA256": sha(data[:1000])})[0] == 403             # token required
+        assert status(url + "/api/m/uploads", data=b"{}", method="POST")[0] == 403
+
+
+def test_recompression_check_and_container_metadata():
+    limits = {"min_bitrate_mbit_s": 10, "min_short_side_px": 1080}
+    good = recording.recompression_check({"bitrate_mbit_s": 14.2, "width": 1080, "height": 1920}, {}, limits)
+    assert good["warning"] is False and good["reasons"] == []
+    low = recording.recompression_check({"bitrate_mbit_s": 3.7, "width": 720, "height": 1280}, {}, limits)
+    assert low["warning"] and low["message"] == "Video was recompressed by the phone: fine for demos, not for study data"
+    assert len(low["reasons"]) == 2
+    # A hand-made QuickTime file with Apple's metadata keys, as the iPhone Camera app writes them.
+    import struct
+
+    def box(kind, payload):
+        return struct.pack(">I4s", 8 + len(payload), kind) + payload
+    names = [b"com.apple.quicktime.make", b"com.apple.quicktime.model", b"com.apple.quicktime.software"]
+    keys = box(b"keys", b"\x00" * 4 + struct.pack(">I", len(names)) + b"".join(struct.pack(">I4s", 8 + len(k), b"mdta") + k for k in names))
+    item = lambda i, text: box(struct.pack(">I", i), box(b"data", struct.pack(">II", 1, 0) + text))
+    meta = box(b"meta", box(b"hdlr", b"\x00" * 8 + b"mdta" + b"\x00" * 13) + keys + box(b"ilst", item(1, b"Apple") + item(2, b"iPhone 17") + item(3, b"26.1")))
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "IMG_0001.MOV"
+        path.write_bytes(box(b"ftyp", b"qt  " + b"\x00" * 4) + box(b"mdat", b"x" * 100) + box(b"moov", meta))
+        found = recording.container_metadata(path)
+        assert found["com.apple.quicktime.make"] == "Apple" and found["com.apple.quicktime.model"] == "iPhone 17"
+        assert found["major_brand"] == "qt"
+        assert recording.container_metadata(Path(temp) / "absent.mov") == {}
+        (Path(temp) / "junk.mov").write_bytes(b"\xff" * 50)
+        assert recording.container_metadata(Path(temp) / "junk.mov") == {}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_javascript_sha256_matches_python():
+    import hashlib
+    import os
+    script = ("const {sha256Js}=require(process.argv[1]);const fs=require('fs');"
+              "for(const f of process.argv.slice(2))console.log(sha256Js(new Uint8Array(fs.readFileSync(f))));")
+    with tempfile.TemporaryDirectory() as temp:
+        files = []
+        for n in (0, 55, 56, 64, 1000, 70000):
+            path = Path(temp) / f"{n}.bin"
+            path.write_bytes(os.urandom(n))
+            files.append(path)
+        out = subprocess.run(["node", "-e", script, str(ROOT / "phone_capture" / "static" / "sha256.js"), *map(str, files)],
+                             capture_output=True, text=True, check=True).stdout.split()
+        assert out == [hashlib.sha256(p.read_bytes()).hexdigest() for p in files]

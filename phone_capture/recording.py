@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -413,3 +414,151 @@ def load_profile(path: Path = PROFILE_FILE) -> dict:
         warning = f"{Path(path).name} not used ({exc}); using built-in defaults."
         print("Warning: " + warning, flush=True)
         return {**json.loads(json.dumps(DEFAULT_PROFILE)), "profile_warning": warning}
+
+
+# ------------------------------------------------------------------ container metadata (MOV/MP4)
+# Read only, for recording_settings.json: which device and software wrote the file. This helps tell
+# a camera original from a copy the phone re-encoded (for example when picked from the photo library).
+
+_TEXT_KEYS = {b"\xa9too": "encoder", b"\xa9swr": "software", b"\xa9mak": "make", b"\xa9mod": "model",
+              b"\xa9day": "creation_date", b"\xa9enc": "encoded_by"}
+
+
+def _boxes(data: bytes, start: int, end: int):
+    i = start
+    while i + 8 <= end:
+        size, kind = struct.unpack(">I4s", data[i:i + 8])
+        header = 8
+        if size == 1:
+            if i + 16 > end:
+                return
+            size, header = struct.unpack(">Q", data[i + 8:i + 16])[0], 16
+        elif size == 0:
+            size = end - i
+        if size < header or i + size > end:
+            return
+        yield kind, i + header, i + size
+        i += size
+
+
+def _data_value(data: bytes, start: int, end: int):
+    """Value of an iTunes-style 'data' box (UTF-8 text only)."""
+    for kind, s, e in _boxes(data, start, end):
+        if kind == b"data" and e - s >= 8 and struct.unpack(">I", data[s:s + 4])[0] & 0xFFFFFF == 1:
+            return data[s + 8:e].decode("utf-8", "replace").strip("\x00").strip()
+    return None
+
+
+def _meta(data: bytes, start: int, end: int, out: dict) -> None:
+    if end - start >= 12 and data[start:start + 4] == b"\x00\x00\x00\x00" and data[start + 8:start + 12] == b"hdlr":
+        start += 4                                    # ISO 'meta' is a full box (version and flags first)
+    keys = []
+    for kind, s, e in _boxes(data, start, end):
+        if kind == b"keys" and e - s >= 8:
+            # Entries: size (4 bytes), namespace (4, usually 'mdta'), key name (size - 8).
+            keys, i = [], s + 8
+            while i + 8 <= e:
+                size = struct.unpack(">I", data[i:i + 4])[0]
+                if size < 8 or i + size > e:
+                    break
+                keys.append(data[i + 8:i + size].decode("utf-8", "replace"))
+                i += size
+        elif kind == b"ilst":
+            for item, s2, e2 in _boxes(data, s, e):
+                value = _data_value(data, s2, e2)
+                if value is None:
+                    continue
+                index = struct.unpack(">I", item)[0]
+                if item in _TEXT_KEYS:
+                    out.setdefault(_TEXT_KEYS[item], value)
+                elif 1 <= index <= len(keys):
+                    out.setdefault(keys[index - 1], value)
+
+
+def _udta(data: bytes, start: int, end: int, out: dict) -> None:
+    for kind, s, e in _boxes(data, start, end):
+        if kind == b"meta":
+            _meta(data, s, e, out)
+        elif kind in _TEXT_KEYS:
+            value = _data_value(data, s, e)
+            if value is None and e - s > 4:          # QuickTime text atom: length, language, text
+                length = struct.unpack(">H", data[s:s + 2])[0]
+                value = data[s + 4:s + 4 + length].decode("utf-8", "replace").strip("\x00").strip()
+            if value:
+                out.setdefault(_TEXT_KEYS[kind], value)
+
+
+def container_metadata(path: Path, max_moov_bytes: int = 64 * 1024 * 1024) -> dict:
+    """Make, model, software, creation date, encoder and compressor name from a MOV/MP4 file."""
+    out: dict = {}
+    try:
+        with Path(path).open("rb") as handle:
+            size_total = os.fstat(handle.fileno()).st_size
+            offset = 0
+            while offset + 8 <= size_total:
+                handle.seek(offset)
+                header = handle.read(16)
+                size, kind = struct.unpack(">I4s", header[:8])
+                head = 8
+                if size == 1:
+                    size, head = struct.unpack(">Q", header[8:16])[0], 16
+                elif size == 0:
+                    size = size_total - offset
+                if size < head:
+                    break
+                if kind == b"ftyp":
+                    handle.seek(offset + head)
+                    out["major_brand"] = handle.read(4).decode("latin-1").strip()
+                if kind == b"moov" and size <= max_moov_bytes:
+                    handle.seek(offset)
+                    moov = handle.read(size)
+                    for child, s, e in _boxes(moov, head, size):
+                        if child == b"meta":
+                            _meta(moov, s, e, out)
+                        elif child == b"udta":
+                            _udta(moov, s, e, out)
+                        elif child == b"trak":
+                            _compressor(moov, s, e, out)
+                    break
+                offset += size
+    except (OSError, struct.error):
+        pass
+    return {k: v for k, v in out.items() if isinstance(v, str) and v and len(v) <= 200}
+
+
+def _compressor(data: bytes, start: int, end: int, out: dict) -> None:
+    """Compressor name of the first video track (trak/mdia/minf/stbl/stsd)."""
+    path = [b"mdia", b"minf", b"stbl", b"stsd"]
+    s, e = start, end
+    for name in path:
+        found = next(((cs, ce) for kind, cs, ce in _boxes(data, s, e) if kind == name), None)
+        if not found:
+            return
+        s, e = found
+    for kind, cs, ce in _boxes(data, s + 8, e):           # skip version/flags and entry count
+        if ce - cs >= 42 + 32 and kind in (b"avc1", b"avc3", b"hvc1", b"hev1", b"mp4v", b"vp09", b"av01"):
+            length = min(31, data[cs + 42])
+            name = data[cs + 43:cs + 43 + length].decode("latin-1").strip("\x00").strip()
+            if name:
+                out.setdefault("compressor", name)
+            return
+
+
+# ------------------------------------------------------------------ was the video recompressed on the phone?
+
+RECOMPRESSED_TEXT = "Video was recompressed by the phone: fine for demos, not for study data"
+
+
+def recompression_check(video: dict, metadata: dict, limits: dict) -> dict:
+    """Compare the received video with the study-quality limits of the recording profile.
+
+    This is a check of the recording, not an analysis result. Reasons are listed in words.
+    """
+    reasons = []
+    rate, width, height = video.get("bitrate_mbit_s"), video.get("width"), video.get("height")
+    if rate is not None and rate < limits["min_bitrate_mbit_s"]:
+        reasons.append(f"bitrate {rate:.1f} Mbit/s is under {limits['min_bitrate_mbit_s']:g} Mbit/s")
+    if width and height and min(width, height) < limits["min_short_side_px"]:
+        reasons.append(f"resolution {width} x {height} is below {limits['min_short_side_px']}p")
+    return {"warning": bool(reasons), "message": RECOMPRESSED_TEXT if reasons else None, "reasons": reasons,
+            "limits": {k: v for k, v in limits.items() if k != "about"}, "container_metadata": metadata}

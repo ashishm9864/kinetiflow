@@ -17,6 +17,7 @@ import hmac
 import json
 import math
 import mimetypes
+import os
 import re
 import shutil
 import ssl
@@ -40,6 +41,7 @@ sys.path.insert(0, str(HERE))
 import lan  # noqa: E402  (phone_capture/lan.py)
 import recording  # noqa: E402  (phone_capture/recording.py)
 import regions  # noqa: E402  (phone_capture/regions.py)
+import uploads  # noqa: E402  (phone_capture/uploads.py)
 
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 RECORDING_METHODS = {"phone_camera_app": "Phone camera app (native)",
@@ -111,6 +113,7 @@ class PilotServer(ThreadingHTTPServer):
         self.profile = recording.load_profile()
         # Phone-app state that is not a recording (templates, unfinished uploads): data/phone_app/.
         self.state_dir = self.output_root.parent / "phone_app"
+        self.chunked = uploads.UploadStore(self.state_dir)   # resumable phone uploads (desktop uses self.uploads)
 
     # ------------------------------------------------------------ phone runs
 
@@ -132,6 +135,49 @@ class PilotServer(ThreadingHTTPServer):
             raise ValueError("The video is not ready yet.")
         return folder / name, settings
 
+    def new_phone_run(self, folder: Path, saved: dict, method: str, name: str, user_agent: str,
+                      transfer: dict) -> str:
+        """Write recording_settings.json for a newly received original and start preparing it."""
+        settings = {
+            "schema": "kinetiflow-phone-recording-settings-1",
+            "run_folder": folder.name,
+            "recording_method": method,
+            "recording_method_text": RECORDING_METHODS[method],
+            "label": None,
+            "uploaded_utc": recording.utc_now(),
+            "uploaded_file_name": name,
+            "original": {**saved, "read_only": True, "duration_s": None},
+            "device": recording.device_from_user_agent(user_agent),
+            "transfer": transfer,
+            "preparation": {"status": "preparing"},
+        }
+        recording.write_settings(folder, settings)
+        self.start_preparation(folder.name)
+        return folder.name
+
+    def finish_chunked(self, part: Path, sha256: str, meta: dict, user_agent: str) -> str:
+        """Move a completely received upload into a new run folder as its read-only original."""
+        with part.open("rb") as handle:
+            head = handle.read(16)
+        suffix = Path(meta["name"]).suffix.lower()
+        suffix = suffix if suffix in recording.VIDEO_SUFFIXES else recording.sniff_suffix(head)
+        if suffix is None:
+            raise ValueError("This does not look like a video (MOV, MP4, M4V or WebM).")
+        folder = self.output_root / uuid.uuid4().hex
+        folder.mkdir()
+        target = folder / ("original" + suffix)
+        try:
+            os.replace(part, target)                 # same disk: a rename, no copy
+        except OSError:
+            shutil.copyfile(part, target)
+            part.unlink()
+        os.chmod(target, 0o444)
+        saved = {"file": target.name, "bytes": target.stat().st_size, "sha256": sha256}
+        transfer = {"method": "chunked", "chunk_bytes": meta["chunk_bytes"], "chunks": meta["n_chunks"],
+                    "chunks_sent_again": meta["retried_chunks"], "upload_id": meta["upload_id"],
+                    "browser_file_type": meta.get("type"), "browser_last_modified": meta.get("last_modified")}
+        return self.new_phone_run(folder, saved, meta["method"], meta["name"], user_agent, transfer)
+
     def start_preparation(self, run_id: str) -> None:
         with self.lock:
             if run_id in self.preparing:
@@ -148,6 +194,9 @@ class PilotServer(ThreadingHTTPServer):
             original = recording.video_summary(folder / settings["original"]["file"], prep["original_check"])
             settings["original"]["duration_s"] = original["duration_s"]
             settings["original_video"] = original
+            settings["recompression"] = recording.recompression_check(
+                original, recording.container_metadata(folder / settings["original"]["file"]),
+                self.profile["study_quality"])
             if prep["analysis_file"] and prep["analysis_file"] != settings["original"]["file"]:
                 prepared = folder / prep["analysis_file"]
                 settings["prepared_video"] = recording.video_summary(prepared, recording.check_video(prepared))
@@ -401,6 +450,7 @@ class PilotHandler(BaseHTTPRequestHandler):
         if path == "/api/ping":
             return self.json_response({"ok": True, "https": self.server.https, "lan": self.server.lan_info is not None,
                                        "certificate_available": bool((self.server.lan_info or {}).get("ca_path")),
+                                       "upload_chunk_bytes": uploads.CHUNK_BYTES,
                                        "max_upload_bytes": self.server.max_upload_bytes})
         if path.startswith("/api/m/"):
             return self.phone_api_get(path.removeprefix("/api/m/"), parse_qs(urlsplit(self.path).query))
@@ -454,11 +504,52 @@ class PilotHandler(BaseHTTPRequestHandler):
                 return self.phone_upload()
             if path == "/api/m/templates":
                 return self.phone_save_template()
+            if path == "/api/m/uploads":
+                return self.chunked_begin()
+            if re.fullmatch(r"/api/m/uploads/[0-9a-f]{32}/finish", path):
+                return self.chunked_finish(path.split("/")[4])
             if path.startswith("/api/m/runs/") and path.endswith("/analyze"):
                 return self.phone_analyze(path.removeprefix("/api/m/runs/").removesuffix("/analyze"))
             self.json_response({"error": "Not found"}, 404)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             self.json_response({"error": str(exc)}, 400)
+
+    def do_PUT(self):
+        """PUT /api/m/uploads/<id>/chunks/<n>: one chunk of a resumable upload."""
+        if not self.authorized():
+            return self.forbidden()
+        match = re.fullmatch(r"/api/m/uploads/([0-9a-f]{32})/chunks/(\d+)", urlsplit(self.path).path)
+        if not match:
+            return self.json_response({"error": "Not found"}, 404)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= uploads.CHUNK_BYTES:
+                raise ValueError("Chunk missing or too large.")
+            payload = self.rfile.read(length)
+            if len(payload) != length:
+                raise ValueError("The chunk did not arrive completely.")
+            reply = self.server.chunked.put_chunk(match.group(1), int(match.group(2)), payload,
+                                                  self.headers.get("X-Chunk-SHA256", ""))
+            self.json_response({"received": len(reply["received"]), "n_chunks": reply["n_chunks"]})
+        except (ValueError, OSError) as exc:
+            self.json_response({"error": str(exc)}, 400)
+
+    def chunked_begin(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= 65536:
+            raise ValueError("Upload details missing or too large.")
+        info = json.loads(self.rfile.read(length))
+        if info.get("method") not in RECORDING_METHODS:
+            raise ValueError("Unknown recording method.")
+        self.json_response(self.server.chunked.begin(info, self.server.max_upload_bytes))
+
+    def chunked_finish(self, key: str):
+        agent = self.headers.get("User-Agent", "")
+        try:
+            result = self.server.chunked.finish(key, lambda part, sha, meta: self.server.finish_chunked(part, sha, meta, agent))
+        except uploads.MissingChunks as exc:
+            return self.json_response({"error": str(exc), "missing": exc.missing}, 409)
+        self.json_response(result)
 
     def upload(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -516,20 +607,8 @@ class PilotHandler(BaseHTTPRequestHandler):
         run_id = uuid.uuid4().hex
         folder = self.server.output_root / run_id
         saved = recording.save_original(self.rfile.read, length, folder, Path(name).suffix.lower())
-        settings = {
-            "schema": "kinetiflow-phone-recording-settings-1",
-            "run_folder": run_id,
-            "recording_method": method,
-            "recording_method_text": RECORDING_METHODS[method],
-            "label": None,
-            "uploaded_utc": recording.utc_now(),
-            "uploaded_file_name": name,
-            "original": {**saved, "read_only": True, "duration_s": None},
-            "device": recording.device_from_user_agent(self.headers.get("User-Agent", "")),
-            "preparation": {"status": "preparing"},
-        }
-        recording.write_settings(folder, settings)
-        self.server.start_preparation(run_id)
+        self.server.new_phone_run(folder, saved, method, name, self.headers.get("User-Agent", ""),
+                                  {"method": "single request"})
         self.json_response({"run_id": run_id, "bytes": saved["bytes"], "sha256": saved["sha256"]})
 
     def phone_api_get(self, path: str, query: dict):

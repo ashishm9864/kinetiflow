@@ -17,7 +17,7 @@ decisions below and this file, then carry on from "Next".
 | IRIS 1. Test 1 fixes, `--lan --http` | done; phone test 1 results not received yet | see git log ("IRIS step 1") | HTTP mode tested end to end on the Mac |
 | IRIS 2. D. Regions on the phone | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 2") | two cassettes by default |
 | IRIS 3. E. Analysis and result | done (Mac + headless Chrome); phone test pending | see git log ("IRIS step 3") | equivalence test passes |
-| IRIS 4. Upload reliability | not started | — | chunked, resumable, recompression warning |
+| IRIS 4. Upload reliability | done (Mac + headless Chrome); iPhone Photos/Files question open | see git log ("IRIS step 4") | chunked, resumable, recompression warning |
 | IRIS 5. Fair readiness | not started | — | launcher, checklist, explainer |
 | IRIS 6. F. Replay | not started | — | |
 | IRIS 7. B. In-app recorder (stretch) | not started | — | behind `--experimental-recorder`; stop 6 pm IST 20 Nov |
@@ -112,9 +112,23 @@ Check with `git diff 7fd0b6e -- <those files>` before every commit.
   same folder layout. Checked in headless Chrome on the remaining real MP4: run details, analysis,
   result with chart, warnings and ZIP download.
 
+- 2026-11-19: IRIS step 4: `phone_capture/uploads.py` (8 MiB chunks, per-chunk SHA-256,
+  written in place in `data/phone_app/uploads/<id>/video.part`, missing chunks reported by
+  number, resume by name + size + first/last chunk hash, a finished file is not taken twice),
+  `static/sha256.js` (plain-JS SHA-256 for HTTP pages; matches Python's hashlib), retries with
+  back-off, MB/speed/time left. Recompression check against `recording_profile.json`
+  (10 Mbit/s, 1080p) with the amber warning, plus container metadata (make/model/software/
+  encoder) in `recording_settings.json`. Headless Chrome: cancel at 84 % then the same file
+  again resumed at chunk 4; the server stopped for 4 s mid-upload and the chunk retry finished
+  the upload; the amber warning showed for the 3.7 Mbit/s MP4. Found: the two MP4s left on the
+  Mac were written by ffmpeg (Lavf61.7.100) at 3.7 Mbit/s, so they are not camera originals.
+  Still open (needs the iPhone): does the Photos picker recompress, does Files avoid it, are
+  camera-button recordings saved to Photos; and a "transcoded on the phone" signal from the
+  metadata (only bitrate and resolution trigger the warning until a real iPhone file is seen).
+
 ## Next
 
-- IRIS step 4: upload reliability (chunked, resumable; recompression warning).
+- IRIS step 5: fair readiness (launcher, network messages, FAIR_CHECKLIST.md, explainer).
 
 ## Waiting on you
 

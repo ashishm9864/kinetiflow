@@ -83,7 +83,7 @@ function show(screen) {
   window.scrollTo(0, 0);
 }
 
-const STATE = { maxUploadBytes: 4 * 1024 ** 3, runId: null, settings: null };
+const STATE = { maxUploadBytes: 4 * 1024 ** 3, chunkBytes: 8 * 1024 * 1024, runId: null, settings: null };
 const mb = bytes => (bytes / 1e6).toFixed(bytes < 1e8 ? 1 : 0) + ' MB';
 
 // Keep the screen on during long uploads where the browser allows it (feature check, no fallback needed).
@@ -96,7 +96,7 @@ async function keepAwake(on) {
 }
 
 // ------------------------------------------------------------------ C: native camera / existing video
-let currentUpload = null;   // {file, method, xhr}
+let currentUpload = null;   // {file, method, cancelled, xhr}
 
 function pickFile(input, method) {
   input.addEventListener('change', () => {
@@ -106,49 +106,113 @@ function pickFile(input, method) {
   });
 }
 
-function uploadFile(file, method) {
+// Upload in chunks (8 MiB), each with its SHA-256, so a dropped connection costs one chunk, and
+// choosing the same file again later resumes where it stopped (the Mac recognises the file by
+// name, size and the fingerprints of its first and last chunk).
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const clock = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+
+function putChunk(uploadId, index, buffer, hash, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    currentUpload.xhr = xhr;
+    xhr.open('PUT', `/api/m/uploads/${uploadId}/chunks/${index}`);
+    xhr.setRequestHeader('X-Chunk-SHA256', hash);
+    if (TOKEN) xhr.setRequestHeader('X-KinetiFlow-Token', TOKEN);
+    xhr.upload.onprogress = event => onProgress(event.loaded);
+    xhr.onload = () => {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch (_) { /* ignore */ }
+      if (xhr.status === 200) resolve(body);
+      else reject(Object.assign(new Error((body && body.error) || `The Mac answered ${xhr.status}.`), { status: xhr.status }));
+    };
+    xhr.onerror = () => reject(new Error('connection lost'));
+    xhr.onabort = () => reject(Object.assign(new Error('cancelled'), { cancelled: true }));
+    xhr.send(buffer);
+  });
+}
+
+async function readChunk(file, index, chunk) {
+  const buffer = await file.slice(index * chunk, Math.min(file.size, (index + 1) * chunk)).arrayBuffer();
+  return { index, buffer, hash: await sha256Hex(buffer) };
+}
+
+async function uploadFile(file, method) {
   show('upload');
   $('upload-name').textContent = `${file.name || 'Video'} · ${mb(file.size)}`;
   $('upload-error').classList.add('hidden');
   $('upload-retry-row').classList.add('hidden');
   $('upload-cancel').classList.remove('hidden');
   $('upload-progress').value = 0;
+  $('upload-awake').classList.toggle('hidden', 'wakeLock' in navigator);
   if (file.size > STATE.maxUploadBytes) {
     return uploadFailed(`This video is ${mb(file.size)}; the Mac accepts at most ${mb(STATE.maxUploadBytes)}.`, false);
   }
-  const xhr = new XMLHttpRequest();
-  currentUpload = { file, method, xhr };
-  const started = Date.now();
-  xhr.open('POST', '/api/m/upload');
-  xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name || 'recording'));
-  xhr.setRequestHeader('X-Recording-Method', method);
-  if (TOKEN) xhr.setRequestHeader('X-KinetiFlow-Token', TOKEN);
-  xhr.upload.onprogress = event => {
-    if (!event.lengthComputable) return;
-    const fraction = event.loaded / event.total;
-    const seconds = (Date.now() - started) / 1000;
-    const rate = event.loaded / Math.max(seconds, 0.5);
-    const left = rate > 0 ? Math.round((event.total - event.loaded) / rate) : 0;
-    $('upload-progress').value = fraction;
-    $('upload-text').textContent = `${Math.round(fraction * 100)} % · ${mb(event.loaded)} of ${mb(event.total)} · ` +
-      `${(rate * 8 / 1e6).toFixed(0)} Mbit/s · about ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`;
-  };
-  xhr.onload = () => {
-    keepAwake(false);
-    let body = null;
-    try { body = JSON.parse(xhr.responseText); } catch (_) { /* ignore */ }
-    if (xhr.status === 200 && body && body.run_id) {
-      $('upload-text').textContent = 'Upload complete.';
-      openRun(body.run_id);
-    } else {
-      uploadFailed((body && body.error) || `The Mac answered ${xhr.status}.`, true);
-    }
-  };
-  xhr.onerror = () => { keepAwake(false); uploadFailed('The upload was interrupted (Wi-Fi or screen lock).', true); };
-  xhr.onabort = () => { keepAwake(false); show('home'); };
+  const upload = currentUpload = { file, method, cancelled: false, xhr: null };
   keepAwake(true);
-  $('upload-text').textContent = 'Starting…';
-  xhr.send(file);
+  try {
+    $('upload-text').textContent = 'Checking the file…';
+    const chunk = STATE.chunkBytes, n = Math.max(1, Math.ceil(file.size / chunk));
+    const first = await readChunk(file, 0, chunk);
+    const last = n > 1 ? await readChunk(file, n - 1, chunk) : first;
+    const session = await api('/api/m/uploads', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: file.name || 'recording', size: file.size, type: file.type, last_modified: file.lastModified,
+        method, first_sha256: first.hash, last_sha256: last.hash }) });
+    if (session.run_id) {                       // this exact file is already on the Mac
+      $('upload-text').textContent = 'This video is already on the Mac; opening it.';
+      keepAwake(false);
+      return openRun(session.run_id);
+    }
+    const have = new Set(session.received);
+    const todo = [];
+    for (let i = 0; i < session.n_chunks; i++) if (!have.has(i)) todo.push(i);
+    const size = i => Math.min(chunk, file.size - i * chunk);
+    let done = Array.from(have).reduce((sum, i) => sum + size(i), 0);
+    const resumed = done > 0;
+    const samples = [[Date.now(), done]];            // for the speed over the last ~10 s
+    const showProgress = extra => {
+      const now = Date.now(), sent = done + extra;
+      samples.push([now, sent]);
+      while (samples.length > 2 && now - samples[0][0] > 10000) samples.shift();
+      const [t0, b0] = samples[0];
+      const rate = now > t0 ? (sent - b0) / ((now - t0) / 1000) : 0;
+      $('upload-progress').value = sent / file.size;
+      $('upload-text').textContent = `${Math.floor(100 * sent / file.size)} % · ${mb(sent)} of ${mb(file.size)}` +
+        (rate > 0 ? ` · ${(rate * 8 / 1e6).toFixed(0)} Mbit/s · about ${clock((file.size - sent) / rate)} left` : '') +
+        (resumed ? ' · resumed' : '');
+    };
+    showProgress(0);
+    let next = todo.length ? readChunk(file, todo[0], chunk) : null;
+    for (let k = 0; k < todo.length; k++) {
+      const piece = await next;
+      next = k + 1 < todo.length ? readChunk(file, todo[k + 1], chunk) : null;   // read the next one meanwhile
+      for (let attempt = 0; ; attempt++) {
+        if (upload.cancelled) throw Object.assign(new Error('cancelled'), { cancelled: true });
+        try {
+          await putChunk(session.upload_id, piece.index, piece.buffer, piece.hash, sent => showProgress(sent));
+          break;
+        } catch (error) {
+          if (error.cancelled) throw error;
+          if (error.status === 403 || attempt >= 6) throw error;
+          const wait = [1, 2, 4, 8, 15, 30][attempt];
+          $('upload-text').textContent = `Connection problem (${error.message}). Trying chunk ${piece.index + 1} again in ${wait} s…`;
+          await sleep(wait * 1000);
+        }
+      }
+      done += piece.buffer.byteLength;
+      showProgress(0);
+    }
+    $('upload-text').textContent = 'All chunks arrived. The Mac is checking the whole file…';
+    const result = await api(`/api/m/uploads/${session.upload_id}/finish`, { method: 'POST' });
+    keepAwake(false);
+    $('upload-text').textContent = 'Upload complete.';
+    openRun(result.run_id);
+  } catch (error) {
+    keepAwake(false);
+    if (error.cancelled) return show('home');
+    uploadFailed(`Upload paused: ${error.message} Tap Resume (or choose the same video again later): ` +
+      'the chunks already on the Mac are kept.', true);
+  }
 }
 
 function uploadFailed(message, canRetry) {
@@ -204,6 +268,9 @@ function showPrepared(settings) {
   fact(facts, 'Size', mb(o.bytes));
   fact(facts, 'Fingerprint (SHA-256)', o.sha256.slice(0, 12) + '…');
   fact(facts, 'Original on the Mac', 'kept, read-only');
+  const check = settings.recompression;
+  $('prep-recompressed').classList.toggle('hidden', !(check && check.warning));
+  if (check && check.warning) setNote($('prep-recompressed'), `${check.message} (${check.reasons.join('; ')}).`, 'warn');
   const steps = $('prep-steps');
   steps.replaceChildren(...(prep.steps || []).map(text => { const li = document.createElement('li'); li.textContent = text; return li; }));
   $('prep-details').classList.remove('hidden');
@@ -219,7 +286,7 @@ async function start() {
   $('ca-link').href = withToken('/ca');
   pickFile($('pick-camera'), 'phone_camera_app');
   pickFile($('pick-existing'), 'existing_video');
-  $('upload-cancel').onclick = () => currentUpload && currentUpload.xhr.abort();
+  $('upload-cancel').onclick = () => { if (currentUpload) { currentUpload.cancelled = true; if (currentUpload.xhr) currentUpload.xhr.abort(); } };
   $('upload-retry').onclick = () => currentUpload && uploadFile(currentUpload.file, currentUpload.method);
   $('upload-back').onclick = () => show('home');
   $('prep-home').onclick = () => show('home');
@@ -227,6 +294,7 @@ async function start() {
   try {
     const info = await api('/api/ping');
     STATE.maxUploadBytes = info.max_upload_bytes || STATE.maxUploadBytes;
+    STATE.chunkBytes = info.upload_chunk_bytes || STATE.chunkBytes;
     // Plain HTTP is a supported mode: the phone camera app path needs nothing more.
     const how = info.https ? 'over HTTPS' : 'over plain HTTP. The phone camera app path works fully';
     setNote($('connection'), `Connected to the Mac ${how}.`, 'ok');
