@@ -23,7 +23,7 @@ through the unchanged `analyze_recording()`.
 |---|---|
 | `results.csv` | one row per cassette: video, slot, setup, phone, sample, ng/mL, region method + confidence, start time, front times, clearing time, movement, test/control contrast at 2, 4, 6, 7, 10, 15 min, QC flags, exclusion reason |
 | `check_sheet.html` | every cassette with its boxes on an early and a late frame and a small contrast-vs-time plot; problems first |
-| `calibration_report.md` | blank (buffer-only) mean, SD and limit of blank per time point, pooled and per phone; contrast vs ng/mL; what was excluded and why |
+| `calibration_report.md`, `figures/*.png` | counts and every exclusion; blanks (PBS and PBS + BSA) with limit of blank per time point and per phone; NS1 dose response (Spearman, descriptive 4PL, hook check, lowest level above the blank limit, T/C); repeated levels; positive control; early detection; reader vs eye; orientation and box checks; limits. Every number under both grey rules with N (`src/auto_report.py`) |
 | `samples_to_fill.csv` | one row per detected cassette of videos whose names do not say what was tested; fill it in and run again |
 | `box_check.csv`, `pictures/*_boxcheck_*.jpg` | does each box sit on its line; which way the wells point in the picture; position of each cassette (see below) |
 | `orientation_checked.csv` | which way round each video's cassettes sit on their holder or mat, checked by eye |

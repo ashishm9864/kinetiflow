@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import auto_batch_core as core  # noqa: E402
 import auto_boxcheck as boxcheck  # noqa: E402
+import auto_report as report  # noqa: E402
 import auto_frames as af  # noqa: E402
 import auto_logbook as logbook  # noqa: E402
 import auto_outputs as outputs  # noqa: E402
@@ -102,7 +103,7 @@ def rebuild(out_dir: Path, run_dir: Path, run_id: str, current: dict | None = No
     for name, writer in (("results.csv", lambda p: outputs.write_results(rows, p)),
                          ("check_sheet.html", lambda p: outputs.write_check_sheet(
                              rows, list(videos_latest.values()), out_dir, p, run_id)),
-                         ("calibration_report.md", lambda p: outputs.write_calibration_report(rows, p, run_id))):
+                         ("calibration_report.md", lambda p: report.write_report(rows, p, run_id))):
         writer(run_dir / name)
         if name == "check_sheet.html":  # the run copy points at ../../pictures
             text = (run_dir / name).read_text().replace("src='pictures/", "src='../../pictures/")

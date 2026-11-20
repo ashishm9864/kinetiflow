@@ -186,6 +186,40 @@ class BoxCheckTest(unittest.TestCase):
         self.assertEqual(bc.geometry(c, (400, 600))["wells_point_in_picture"], "up")
 
 
+class ReportHelpersTest(unittest.TestCase):
+    def _trace(self, tmp):
+        import pandas as pd
+        t = np.arange(-20, 1300, 1.0)
+        y = np.where(t > 200, 10.0 * (1 - np.exp(-(t - 200) / 120.0)), -1.0)
+        acc = (t.astype(int) % 7) != 0
+        tr = pd.DataFrame({"t_seconds": t, "test_contrast_dn": y, "control_contrast_dn": y + 20,
+                           "frame_accepted": acc})
+        tr.to_csv(Path(tmp) / "trace.csv", index=False)
+        return tr
+
+    def test_value_at_matches_time_points(self):
+        import auto_report as rep
+        import auto_signals as sig
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = self._trace(tmp)
+            tp = sig.time_points(tr, clearing_s=150.0)
+            row = {"analysis_dir": tmp, "clearing_s": 150.0, "valid_from_s": float("nan"), "valid_until_s": float("nan")}
+            for m in (4, 10, 15):
+                self.assertAlmostEqual(rep.value_at(row, m, "main"), tp[f"test_{m}min_dn"], places=3)
+                self.assertAlmostEqual(rep.value_at(row, m, "all"), tp[f"test_{m}min_dn_all_frames"], places=3)
+            self.assertTrue(math.isnan(rep.value_at(dict(row, valid_until_s=500.0), 15, "all")))
+
+    def test_early_detection_needs_ten_seconds_above(self):
+        import auto_report as rep
+        with tempfile.TemporaryDirectory() as tmp:
+            self._trace(tmp)
+            row = {"analysis_dir": tmp, "clearing_s": 150.0, "valid_from_s": float("nan"), "valid_until_s": float("nan")}
+            t = rep.early_detection(row, 2.0, "all")
+            expected = 200 - 120 * math.log(1 - 0.2)          # first second with 10*(1-exp) > 2
+            self.assertAlmostEqual(t, math.ceil(expected), delta=1.0)
+            self.assertTrue(math.isnan(rep.early_detection(row, 50.0, "all")))
+
+
 class LogbookNameTest(unittest.TestCase):
     def test_names_from_the_november_logbook(self):
         import auto_logbook as lb

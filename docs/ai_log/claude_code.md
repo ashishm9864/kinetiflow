@@ -294,3 +294,22 @@ committed.
   would raise the test contrast by about 10–23% for these cassettes. The team
   decided to keep 81.9 px, so nothing was changed; this is reported for a
   decision.
+
+**21 Nov: Step 3, the calibration report**
+
+- `src/auto_report.py` writes `calibration_report.md` and five figures
+  (dose response at 15 and 10 min, blank spread, positive control, example
+  traces). Every number is given under both grey rules, with N. The 20-min
+  reader value and early detection are computed from each `trace.csv` the same
+  way as the reported time points (a test checks they match). No value in
+  `results.csv` changes.
+- What it shows, briefly. Under the main rule no PBS + BSA limit of blank can
+  be computed (N ≤ 2). Under the all-frames rule it is 2.26 DN at 15 min
+  (N = 3). The NS1 dose response is clearly rising (Spearman rho 0.69–0.88)
+  but not monotonic, and a 4PL fit sits at its slope bound (step-like).
+  Round 2 low levels (KF 57, 58) read far darker than Round 1. No repeated
+  pair has values in both cassettes. Nothing above 100K ng/mL has a value,
+  because those cassettes drift, so the hook cannot be checked.
+- The iPhone exposure finding (local light at each cassette, not automatic
+  exposure) is in the report. The one-off scripts are now in
+  `scripts/checks/`, with no absolute paths.
