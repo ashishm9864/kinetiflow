@@ -148,9 +148,13 @@ def orientation(width: int, height: int) -> str:
     return "portrait" if height > width else "landscape" if width > height else "square"
 
 
+# BGR, the same colours as the boxes on the phone (static/regions.js REGION_COLOUR)
+OVERLAY_COLOURS = {"test": (91, 24, 194), "control": (192, 101, 21), "background": (50, 125, 46), "grey": (0, 108, 239)}
+
+
 def overlay(frame: np.ndarray, cassettes: dict) -> np.ndarray:
     """The frame with every cassette's regions drawn on it, saved with each run for later checking."""
-    colours = {"test": (91, 24, 194), "control": (192, 101, 21), "background": (50, 125, 46), "grey": (0, 108, 239)}
+    colours = OVERLAY_COLOURS
     image = frame.copy()
     thick = max(2, round(image.shape[1] / 500))
     for position, rois in cassettes.items():

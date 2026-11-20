@@ -1,0 +1,39 @@
+{
+  "name": "oldcad",
+  "source_video": "VID20261120101053.mp4",
+  "reference_frame": "oldcad_reference.png",
+  "reference_time_s": 1319.7746222222222,
+  "frame_size_wh": [
+    1080,
+    1920
+  ],
+  "slots": {
+    "A": {
+      "control": [
+        453,
+        1252,
+        23,
+        12
+      ],
+      "test": [
+        453,
+        1332,
+        23,
+        12
+      ],
+      "background": [
+        453,
+        1288,
+        23,
+        20
+      ],
+      "grey": [
+        448,
+        1073,
+        39,
+        59
+      ]
+    }
+  },
+  "made_by": "auto_batch on 2026-11-20 from the automatically detected regions (wells-right/portrait New CAD; well-bottom portrait Old CAD); approved layout from Step 0"
+}

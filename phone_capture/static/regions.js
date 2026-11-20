@@ -1,4 +1,6 @@
 // KinetiFlow phone app, feature D: mark the measurement regions and the application time.
+// app-auto: these screens are now the fallback, used only when the Mac's automatic boxes are not sure
+// (or, for the start time alone, when no start was found); see auto.js.
 // Regions are [x, y, width, height] in whole pixels of the decoded video frame, exactly as on the
 // desktop page. Frames come from the Mac as JPEG, read with the same decoder as the analysis.
 'use strict';
@@ -465,7 +467,7 @@ window.addEventListener('DOMContentLoaded', () => {
   $('template-use').onclick = useTemplate;
   $('template-save').onclick = saveTemplate;
   $('regions-next').onclick = regionsDone;
-  $('regions-back').onclick = () => show('prepared');
+  $('regions-back').onclick = () => show('auto');
 
   for (const b of document.querySelectorAll('#apptime-tabs button')) b.onclick = () => switchTimeCassette(b.dataset.pos);
   $('apptime-slider').oninput = () => goToTime(Number($('apptime-slider').value));
@@ -481,5 +483,5 @@ window.addEventListener('DOMContentLoaded', () => {
     if (other) switchTimeCassette(other);
   };
   $('apptime-next').onclick = appTimeDone;
-  $('apptime-back').onclick = () => show('regions');
+  $('apptime-back').onclick = () => show(STATE.marks && STATE.marks.source === 'auto-start' ? 'auto' : 'regions');
 });

@@ -134,10 +134,55 @@ Recording tips:
 - Start recording before applying the liquid, and do not touch the phone until the endpoint
   (20:00 after application) plus a margin has passed.
 
-## Marking the regions and the application time
+## Checking the automatic boxes (app-auto)
 
-After "Video ready", tap **Next: mark the regions**. The Mac sends the first frame of the video,
-read with the same decoder the analysis uses.
+After "Video ready" the Mac looks for the cassettes by itself: up to two cassettes, the four boxes
+on each (test line, control line, membrane background, grey reference) and each cassette's start
+(the liquid reaching the sample well). It uses the automatic batch detector unchanged
+(`src/auto_batch_core.py`, the code behind `auto_batch_out/results.csv`), so the boxes and starts
+are the ones the batch would use for the same video. This takes about 25 s for a 3-minute video
+and about 1½ minutes for a 20-minute one. The phone shows the progress, then **Next: check the
+boxes**.
+
+The check screen shows the last frame with every box, and per cassette a picture about one
+minute after the start and at the end of the video (top: the whole cassette; bottom: enlarged on
+the test, control and background boxes). It also shows the start time and how it was found, the
+detector's confidence and any notes (for example "start from membrane wetting", or "the cassette
+moved"). If the boxes sit on their lines, tap **OK: the boxes sit on the lines**. That goes
+straight to the run details; nothing is drawn by hand.
+
+Hand drawing is offered only when the detector is not sure. All of these rules come from the
+batch; nothing was tuned for the app:
+
+- No cassette is found, or the detector stops with an error.
+- A cassette's region confidence is below 0.3 (the batch's own low-confidence limit).
+- The boxes could not be placed.
+- The boxes come from a saved template instead of the detector.
+- A third cassette is found. The app analyses at most two per video.
+
+In these cases the button is **Draw the boxes by hand**. It opens the screens below, with the
+boxes the detector did place already filled in. When only the start was not found, the button is
+**Set the start time by hand** (the application-time screen only).
+
+The Mac, not the phone, records where each cassette's boxes and start came from. Each analysis
+in `recording_settings.json` gets `regions_from`:
+- boxes: "automatic, checked on the phone" or "drawn by hand";
+- start: "automatic" or "set by hand";
+- the detection id and the confidence.
+
+The detector's own files are kept in `<run>/auto/<detection id>/`:
+- `proposal.json`;
+- the pictures;
+- the batch's per-cassette outputs.
+
+The analysis files (`trace.csv`, `summary.json`, `report.md`) are made exactly as before. In the
+end-to-end test (3 real recordings, 21 Nov 2026), the app's `trace.csv` was byte-identical to the
+batch's for the same cassettes.
+
+## Marking the regions and the application time by hand (fallback)
+
+These screens open only from **Draw the boxes by hand** or **Set the start time by hand** above.
+The Mac sends the first frame of the video, read with the same decoder the analysis uses.
 
 1. **Cassette A** (and optionally **Cassette B**: our stand films two cassettes in one video). For
    each cassette mark the same four regions as on the desktop page: test line, control (or
@@ -235,6 +280,7 @@ with `--lan` so the phone can be used at the same time.
 | `Start KinetiFlow Phone.command` | Double-click launcher: LAN mode (HTTPS if possible, else HTTP), opens the Mac page, keeps the Mac awake. |
 | `FAIR_CHECKLIST.md` | One-page setup and demo script for the booth. |
 | `lan.py` | Finds the Mac's Wi-Fi address, keeps the access token, makes the certificate with mkcert, draws QR codes. |
+| `auto_detect.py` | app-auto: runs the automatic batch detector (`src/auto_batch_core.py` with `src/auto_*.py` and `templates/`) on the prepared video, decides when hand drawing is needed, and draws the check pictures. |
 | `regions.py` | Sends video frames to the phone as JPEG (same decoder and timestamps as the analysis), checks the four regions with the analysis's own overlap rule, and stores templates as fractions of the frame. |
 | `recording_profile.json` | Protocol presets (NS1 study, 20-min pilot), the study-quality limits for received videos, and the in-app recorder's settings. Checked at start-up; built-in defaults are used if it is broken. |
 | `uploads.py` | Resumable chunked uploads: checks each 8 MiB piece's SHA-256, writes it in place, reports missing pieces, recognises a file chosen again, and moves the finished file into its run folder. |
@@ -243,6 +289,7 @@ with `--lan` so the phone can be used at the same time.
 | `static/replay.js` | Replay: the saved curve building up beside the video frames (saved outputs only). |
 | `static/result.js` | Run details, the analysing screen, the result screen with the contrast chart, and the list of recent recordings. |
 | `static/sha256.js` | SHA-256 of upload pieces: the browser's own on HTTPS, a small standard implementation on plain HTTP. |
-| `static/regions.js` | The region and application-time screens: frame viewer with zoom, finger drawing, templates. |
+| `static/auto.js` | app-auto: the "Check the boxes" screen with the OK button, and the way into hand drawing when the detector is not sure. |
+| `static/regions.js` | The hand-drawing fallback: region and application-time screens, frame viewer with zoom, finger drawing, templates. |
 | `static/icon-*.png`, `apple-touch-icon.png` | Home-screen icons. The manifest is generated by `server.py`. |
 | `.lan/` (git-ignored) | Token and certificates. Never commit or share it. |

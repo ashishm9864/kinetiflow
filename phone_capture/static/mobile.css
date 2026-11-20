@@ -105,3 +105,7 @@ label.inline select { margin-top: 0; }
   body.wide main { max-width: 1180px; }
   body.wide .replay-grid { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: start; }
 }
+
+/* app-auto: pictures of the automatic boxes */
+.frame-img { width: 100%; height: auto; display: block; border-radius: 6px; background: #000; }
+.auto-cassette h2 { margin: 0; }

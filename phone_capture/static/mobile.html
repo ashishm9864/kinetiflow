@@ -87,9 +87,31 @@
     <details><summary class="small">What the Mac did</summary><ol id="prep-steps" class="small"></ol></details>
     <p class="small"><b>Back up this recording today</b> (Google Drive or an external drive).</p>
   </div>
+  <div id="prep-auto" class="card note hidden" role="status"></div>
   <div class="stack">
-    <button id="prep-next" class="hidden">Next: mark the regions</button>
+    <button id="prep-next" class="hidden">Next: check the boxes</button>
     <button id="prep-home" class="secondary">Back to start</button>
+  </div>
+</section>
+
+<section id="screen-auto" class="screen hidden">
+  <div id="auto-status" class="card note" role="status"></div>
+  <div class="card stack" id="auto-overview-card">
+    <h2>Check the boxes</h2>
+    <p class="small">The Mac found the cassettes and placed four boxes on each. Check that the
+      <b>test</b> and <b>control</b> boxes sit on their lines in both pictures of each cassette.</p>
+    <div class="legend" id="auto-legend">
+      <span style="--c:#c2185b">Test line</span><span style="--c:#1565c0">Control line</span>
+      <span style="--c:#2e7d32">Membrane background</span><span style="--c:#ef6c00">Grey reference</span>
+    </div>
+    <img id="auto-overview" class="frame-img hidden" alt="The last frame of the video with every box the Mac placed">
+  </div>
+  <div id="auto-cassettes" class="stack"></div>
+  <div class="stack">
+    <button id="auto-ok" class="hidden">OK: the boxes sit on the lines</button>
+    <button id="auto-hand" class="hidden">Draw the boxes by hand</button>
+    <button id="auto-start-hand" class="hidden">Set the start time by hand</button>
+    <button class="secondary" id="auto-back">Back</button>
   </div>
 </section>
 
@@ -216,7 +238,7 @@
   <div id="details-error" class="card note bad hidden"></div>
   <div class="stack">
     <button id="details-run">Analyse on the Mac</button>
-    <button class="secondary" id="details-back">Back to application time</button>
+    <button class="secondary" id="details-back">Back</button>
   </div>
 </section>
 
@@ -300,6 +322,7 @@
 <script src="/static/sha256.js__TOKEN_QUERY__"></script>
 <script src="/static/mobile.js__TOKEN_QUERY__"></script>
 <script src="/static/regions.js__TOKEN_QUERY__"></script>
+<script src="/static/auto.js__TOKEN_QUERY__"></script>
 <script src="/static/result.js__TOKEN_QUERY__"></script>
 <script src="/static/replay.js__TOKEN_QUERY__"></script>
 </body>

@@ -141,3 +141,27 @@ Tests: `191 passed, 1 warning, 107 subtests passed in 150.33s`.
 ## 2026-11-19: application-time corrections to the pilot analyses
 
 In 17 saved pilot analyses the application time had been added to the endpoint (and in 16 to the early window); corrected summaries were recomputed from the saved traces (videos deleted 18 Nov) with endpoint 1200 s and early window 60 s after application, originals untouched; see `docs/recheck_apptime/CORRECTIONS.md`, `docs/PAPER_ERRATA_2026-11-19.md` and `docs/DATA_PROVENANCE.md` (limit of blank 4.9 DN with KF-007, 2.2 DN without).
+
+## 2026-11-21: app-auto (branch `app-auto` from `phone-app`)
+
+The phone app now finds the cassettes, boxes and starts itself. `phone-app` is unchanged and
+stays the fair backup.
+
+- **Detection.** After preparation, `phone_capture/auto_detect.py` runs the automatic batch
+  detector (`src/auto_batch_core.analyse_video`, copied unchanged from `auto-batch` with
+  `src/auto_*.py`, `scripts/batch_regions.py` and `templates/`).
+- **Check screen.** The phone shows the boxes, the start times and the detector notes with an OK
+  button (`static/auto.js`).
+- **Hand drawing.** Offered only when the detector is not sure:
+  - region confidence below the batch's 0.3;
+  - no cassette, boxes not placed, a template fallback, or a third cassette.
+
+  "Set the start time by hand" appears when only the start is missing.
+- **Provenance.** The Mac records `regions_from` per analysis.
+- **Unchanged.** `analyze_recording`, the result screen and the disclaimer are as before. No
+  forecasting model is wired in.
+- **Tests.** `tests/test_app_auto.py` has 8 tests.
+- **End-to-end check** through the phone HTTP API with KF 07, KF 51/52 and KF 05/06:
+  - boxes and starts were identical to `auto_batch_out/results.csv`;
+  - the app's `trace.csv` was byte-identical to the batch's for all 3 analysed cassettes;
+  - KF 05/06 correctly asked for hand drawing (B confidence 0.15, no starts).

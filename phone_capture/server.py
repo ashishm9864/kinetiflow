@@ -95,6 +95,28 @@ def run_analysis(source: Path, output_root: Path, job_id: str, rois: dict, setti
     return job
 
 
+def auto_sources(auto: dict | None, position: str, rois_xywh: dict, start_s: float) -> dict:
+    """Where this cassette's boxes and start time came from, judged on the Mac (not told by the phone).
+
+    "automatic" only when they are exactly what the detector proposed; anything else was set by hand.
+    Kept with the analysis in recording_settings.json (also in the result ZIP); the analysis's own
+    files stay identical to the desktop page's.
+    """
+    auto = auto or {}
+    proposed = next((c for c in auto.get("cassettes", []) if c.get("position") == position), None) \
+        if auto.get("status") == "done" else None
+    same_boxes = bool(proposed and proposed.get("rois") and
+                      all(list(proposed["rois"][n]) == list(rois_xywh[n]) for n in regions.REGION_NAMES))
+    same_start = bool(proposed and proposed.get("reaction_start_s") is not None and
+                      abs(float(proposed["reaction_start_s"]) - float(start_s)) < 1e-6)
+    out = {"boxes": "automatic, checked on the phone" if same_boxes else "drawn by hand",
+           "start": "automatic" if same_start else "set by hand"}
+    if proposed:
+        out.update(detection=auto.get("detect_id"), region_confidence=proposed.get("region_confidence"),
+                   start_found_from=proposed.get("start_method") or None)
+    return out
+
+
 class PilotServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -112,6 +134,7 @@ class PilotServer(ThreadingHTTPServer):
         self.https = False
         self.preparing: set[str] = set()    # phone runs whose video is being checked/prepared
         self.analysing: set[str] = set()    # phone runs with an analysis in progress
+        self.detecting: set[str] = set()    # phone runs whose cassettes and boxes are being found (app-auto)
         self.profile = recording.load_profile()
         # Phone-app state that is not a recording (templates, unfinished uploads): data/phone_app/.
         self.state_dir = self.output_root.parent / "phone_app"
@@ -246,10 +269,58 @@ class PilotServer(ThreadingHTTPServer):
                     "steps": [f"Preparation failed: {exc}"]}
         prep["finished_utc"] = recording.utc_now()
         settings["preparation"] = prep
+        if prep.get("status") == "ready":   # app-auto: find the cassettes next (marked here, so no gap in between)
+            settings["auto_regions"] = {"status": "detecting", "started_utc": recording.utc_now()}
         recording.write_settings(folder, settings)
         print(f"Phone run {run_id[:8]}: {prep['message']}", flush=True)
         with self.lock:
             self.preparing.discard(run_id)
+        if prep.get("status") == "ready":
+            self.start_detection(run_id)
+
+    # ------------------------------------------------------------ app-auto: cassettes, boxes and starts
+
+    def start_detection(self, run_id: str) -> None:
+        """Find the cassettes, their boxes and start times in the background (phone_capture/auto_detect.py)."""
+        with self.lock:
+            if run_id in self.detecting:
+                return
+            self.detecting.add(run_id)
+
+        def mark():
+            def change(settings):
+                if (settings.get("auto_regions") or {}).get("status") != "detecting":
+                    settings["auto_regions"] = {"status": "detecting", "started_utc": recording.utc_now()}
+            self.update_settings(run_id, change)
+        try:
+            mark()
+        except Exception:
+            with self.lock:
+                self.detecting.discard(run_id)
+            raise
+        threading.Thread(target=self._detect, args=(run_id,), daemon=True).start()
+
+    def _detect(self, run_id: str) -> None:
+        folder = self.output_root / run_id
+        started = time.monotonic()
+        try:
+            source, settings = self.analysis_source(run_id)
+            import auto_detect   # here, not at start-up: the server runs (hand drawing) even if this fails
+            proposal = auto_detect.run(source, folder)
+        except Exception as exc:  # report, never crash the server; the phone then offers hand drawing
+            proposal = {"status": "failed", "cassettes": [], "hand_regions": True, "hand_start": [],
+                        "message": f"The Mac could not find the cassettes automatically ({exc}). Draw the boxes by hand.",
+                        "error": f"{type(exc).__name__}: {exc}"[:500]}
+        proposal.update(started_utc=(recording.read_settings(folder) or {}).get("auto_regions", {}).get("started_utc"),
+                        finished_utc=recording.utc_now(), seconds=round(time.monotonic() - started, 1))
+        try:
+            self.update_settings(run_id, lambda s: s.update(auto_regions=proposal))
+            print(f"Phone run {run_id[:8]}: {proposal['message']}", flush=True)
+        except Exception as exc:   # the run folder went away meanwhile
+            print(f"Phone run {run_id[:8]}: detection result not saved ({exc})", flush=True)
+        finally:
+            with self.lock:
+                self.detecting.discard(run_id)
 
     def update_settings(self, run_id: str, change) -> dict:
         """Read-modify-write recording_settings.json under the server lock."""
@@ -293,10 +364,11 @@ class PilotServer(ThreadingHTTPServer):
                 values = analysis_settings({**options, "reaction_start_s": start})
             except (KeyError, TypeError, ValueError):
                 raise ValueError("Analysis settings are incomplete.") from None
+            rois_xywh = {name: list(rois[name]) for name in regions.REGION_NAMES}
+            source_of = auto_sources(settings.get("auto_regions"), position, rois_xywh, values["reaction_start_s"])
             planned.append({"position": position, "job_id": uuid.uuid4().hex, "status": "queued",
-                            "rois_xywh": {name: list(rois[name]) for name in regions.REGION_NAMES},
-                            "reaction_start_s": values["reaction_start_s"], "metadata": metadata,
-                            "settings": values})
+                            "rois_xywh": rois_xywh, "reaction_start_s": values["reaction_start_s"],
+                            "metadata": metadata, "settings": values, "regions_from": source_of})
         codes = [str(p["metadata"]["run_id"]).strip() for p in planned]
         if len(set(codes)) != len(codes):
             raise ValueError("Cassette A and Cassette B need different run codes.")
@@ -667,6 +739,10 @@ class PilotHandler(BaseHTTPRequestHandler):
                 return self.phone_run_status(parts[1])
             if parts[0] == "runs" and len(parts) == 4 and parts[2] == "result":
                 return self.phone_result(parts[1], parts[3])
+            if parts[0] == "runs" and len(parts) == 5 and parts[2] == "auto":
+                import auto_detect
+                path = auto_detect.picture_path(self.server.run_folder(parts[1]), parts[3], parts[4])
+                return self.send_bytes(path.read_bytes(), "image/jpeg")
             if parts[0] == "runs" and len(parts) == 3 and parts[2] == "frame":
                 return self.phone_frame(parts[1], one("t"), one("w"), one("crop"), one("q"), one("job"))
             if path == "templates":
@@ -719,6 +795,11 @@ class PilotHandler(BaseHTTPRequestHandler):
         settings = recording.read_settings(folder)
         if settings["preparation"].get("status") == "preparing":
             self.server.start_preparation(run_id)     # resumes if the server was restarted meanwhile
+        elif settings["preparation"].get("status") == "ready" and run_id not in self.server.detecting and \
+                (settings.get("auto_regions") or {}).get("status", "detecting") == "detecting":
+            # never started (a run from before app-auto) or cut off by a server restart: (re)start it
+            self.server.start_detection(run_id)
+            settings = recording.read_settings(folder)
         if run_id not in self.server.analysing:
             # An analysis that was running when the server stopped will not finish: say so.
             for entry in settings.get("analyses", []):

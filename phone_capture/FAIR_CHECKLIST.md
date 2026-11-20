@@ -10,8 +10,10 @@ One page for the booth. Details: `phone_capture/PHONE_APP.md`. How it works (for
 - [ ] iPhone: the KinetiFlow icon is on the home screen and opens connected (certificate trusted).
 - [ ] iPhone: Settings › Camera › Formats › Most Compatible; Record Video › 1080p at 30 fps;
       Portrait Orientation Lock on; Low Power Mode off.
-- [ ] Do one complete run at home (record → upload → regions → result) with the same stand.
-- [ ] Save a region template for the stand ("Save as template") so the booth run is quick.
+- [ ] Do one complete run at home (record → upload → check the automatic boxes → result) with the same stand.
+- [ ] Save a region template for the stand ("Save as template"), in case the detector is not sure and the boxes have to be drawn by hand.
+- [ ] Remember the wait: the Mac needs about 1½ minutes to find the cassettes in a 20-minute video (about 25 s for 3 minutes).
+- [ ] Backup: the `phone-app` branch is the earlier app with hand drawing only (`git switch phone-app`, then restart the launcher).
 - [ ] Back up `data/pilot_recordings/` to Google Drive or an external drive.
 
 ## Setting up at the booth (about 10 minutes)

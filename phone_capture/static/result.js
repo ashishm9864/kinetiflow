@@ -77,7 +77,10 @@ window.startDetails = async function () {
   for (const pos of ['A', 'B']) {
     $('details-' + pos).classList.toggle('hidden', !cassetteUsed(pos));
     const t = STATE.marks.appTime[pos];
-    $(`details-${pos}-time`).textContent = t == null ? '' : `Application at ${t.toFixed(3)} s in the video; regions marked.`;
+    const how = (STATE.marks.how || {})[pos];
+    $(`details-${pos}-time`).textContent = t == null ? '' : STATE.marks.source === 'auto'
+      ? `Start at ${t.toFixed(1)} s in the video (${how}); boxes placed by the Mac and checked by you.`
+      : `Application at ${t.toFixed(3)} s in the video; ${STATE.marks.source === 'auto-start' ? 'boxes placed by the Mac' : 'regions marked'}.`;
   }
   updateCoverage();
 };
@@ -360,11 +363,11 @@ window.addEventListener('DOMContentLoaded', () => {
   $('preset').onchange = () => { if ($('preset').value !== 'custom') applyPreset($('preset').value); };
   for (const key of SETTING_KEYS) $('set-' + key).addEventListener('input', () => { $('preset').value = 'custom'; $('preset-text').textContent = 'Custom settings.'; updateCoverage(); });
   $('details-run').onclick = startAnalysis;
-  $('details-back').onclick = () => show('apptime');
+  $('details-back').onclick = () => show(STATE.marks && STATE.marks.source === 'auto' ? 'auto' : 'apptime');
   $('r-home').onclick = () => { show('home'); loadRecent(); };
   $('r-new').onclick = () => {
-    // Analyse the same video again (for example with other regions): back to the regions screen.
-    window.startRegions(STATE.runId);
+    // Analyse the same video again: back to the Mac's boxes (app-auto).
+    window.startAuto(STATE.runId);
   };
   loadRecent();
 });

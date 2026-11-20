@@ -223,7 +223,8 @@ function uploadFailed(message, canRetry) {
   $('upload-retry').classList.toggle('hidden', !canRetry);
 }
 
-// After the upload the Mac checks the video and, if needed, repackages a copy. Poll until done.
+// After the upload the Mac checks the video and, if needed, repackages a copy; then (app-auto) it
+// finds the cassettes, their boxes and start times. Poll until both are done.
 async function openRun(runId) {
   STATE.runId = runId;
   try { localStorage.setItem('kf_last_run', runId); } catch (_) { /* private mode */ }
@@ -239,8 +240,11 @@ async function openRun(runId) {
       setNote($('prep-status'), 'Cannot read the run from the Mac: ' + error.message, 'bad');
       return;
     }
-    if (settings.preparation.status !== 'preparing') return showPrepared(settings);
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (settings.preparation.status !== 'preparing') {
+      showPrepared(settings);
+      if ((settings.auto_regions || {}).status !== 'detecting') return;
+    }
+    await new Promise(resolve => setTimeout(resolve, settings.preparation.status === 'preparing' ? 1000 : 2000));
   }
 }
 
@@ -275,8 +279,18 @@ function showPrepared(settings) {
   const steps = $('prep-steps');
   steps.replaceChildren(...(prep.steps || []).map(text => { const li = document.createElement('li'); li.textContent = text; return li; }));
   $('prep-details').classList.remove('hidden');
-  // Feature D adds the region screen; the button appears once it exists.
-  $('prep-next').classList.toggle('hidden', !(ok && typeof window.startRegions === 'function'));
+  // app-auto: the button appears once the Mac has looked for the cassettes (found or not).
+  const auto = settings.auto_regions || {};
+  const note = $('prep-auto');
+  note.classList.toggle('hidden', !ok || !auto.status);
+  if (auto.status === 'detecting') {
+    const since = auto.started_utc ? Math.max(0, Math.round((Date.now() - Date.parse(auto.started_utc)) / 1000)) : 0;
+    setNote(note, `Finding the cassettes, their boxes and start times on the Mac… (${since} s; about 1½ minutes ` +
+      'for a 20-minute video)', '');
+  } else if (auto.status) {
+    setNote(note, auto.message || '', auto.status === 'done' && !auto.hand_regions && !(auto.hand_start || []).length ? 'ok' : 'warn');
+  }
+  $('prep-next').classList.toggle('hidden', !(ok && ['done', 'failed'].includes(auto.status) && typeof window.startAuto === 'function'));
 }
 
 // ------------------------------------------------------------------ start-up
@@ -291,7 +305,7 @@ async function start() {
   $('upload-retry').onclick = () => currentUpload && uploadFile(currentUpload.file, currentUpload.method);
   $('upload-back').onclick = () => show('home');
   $('prep-home').onclick = () => show('home');
-  $('prep-next').onclick = () => window.startRegions && window.startRegions(STATE.runId);
+  $('prep-next').onclick = () => window.startAuto && window.startAuto(STATE.runId);
   try {
     const info = await api('/api/ping');
     STATE.maxUploadBytes = info.max_upload_bytes || STATE.maxUploadBytes;
