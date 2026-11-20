@@ -30,6 +30,7 @@ SETTINGS = {"endpoint_s": 900.0, "early_window_s": 60.0, "endpoint_half_window_s
 LOW_CONFIDENCE = 0.3
 MODULES = ("auto_frames.py", "auto_regions.py", "auto_signals.py", "auto_sources.py", "auto_batch_core.py")
 SETUP_FRAME_FRACTIONS = (0.1, 0.3, 0.5, 0.7, 0.9)   # setup is judged on these frames plus the last ones
+MAX_CASSETTES = 3   # the run plan put up to three cassettes in a run (slots A, B, C top to bottom)
 
 
 def software_fingerprint() -> dict:
@@ -123,7 +124,7 @@ def _analyse_cassettes(cache, video_path, sha, out_dir, run_id, offsets, setup_r
     early = _median_frame(cache, range(0, min(3, n)))
     templates = ar.load_templates()
     _, layout = ar.load_cassette_template()
-    k, cassettes = ar.find_cassettes(late, templates)
+    k, cassettes = ar.find_cassettes(late, templates, max_cassettes=MAX_CASSETTES)
     ar.assign_slots(cassettes)
     E = np.ascontiguousarray(ar.canonical(early, k))
     L = np.ascontiguousarray(ar.canonical(late, k))

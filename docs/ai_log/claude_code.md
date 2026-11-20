@@ -248,3 +248,49 @@ committed.
   `series` column from the recording date.
 - Tests at commit time: `211 passed, 1 warning, 107 subtests passed`
   (2 new in `tests/test_auto_batch.py`).
+
+**After the commit (bd0b83f), not yet committed: samples from the file names**
+
+- `src/auto_logbook.py` reads the team's logbook names (rules above), and
+  `scripts/fill_samples_from_names.py` fills `samples_to_fill.csv` with them.
+  The previous sheet was kept as
+  `samples_to_fill.before_names_20261120_232607.csv` (same MD5 as before).
+- The sheet now has strip, group, value, unit, series and recording date,
+  plus empty `eye_15min` / `eye_20min` columns. It is matched by SHA-256, and
+  appends use the file's own header, so older sheets cannot be misaligned.
+- Result for 61 detected cassettes: all 59 strip numbers in the names were
+  read without a problem. `YYY NOT OF USE` and `wasted` have no strip number
+  and are discarded. KF 64 (10K) is named, but no cassette was detected in
+  slot B. Strips 10–13 and 27–28 have no video.
+- Slot rule: no strip numbers are visible on the cassettes in the frames
+  checked. KF 16/17 agrees independently: the pipette is at the lower
+  cassette (B) first, matching "sol. added to K17 first".
+- No results or report rebuilt yet; that waits for the team's OK.
+
+**21 Nov: additions to Step 2 (committed with the samples-from-names work)**
+
+- **Third cassette.** `find_cassettes(max_cassettes=3)` was run on all 42
+  videos. No third cassette was found, and every count matched the
+  two-cassette run. The batch now allows three (slot C), and names with three
+  strips parse the same way (tests added).
+- **Orientation.** Every cassette sits the same way round on its support (the
+  holder's recess, or the dark wall on the mat, is downstream). This was
+  checked by eye on the frames and recorded in `orientation_checked.csv`.
+  Differences in the picture come from how the phone was turned. KF 65's
+  "wells up" is a detector error; its regions were not placed.
+- **Box check.** `src/auto_boxcheck.py` checks each box on the last frames
+  and at the latest reported time point. The first version used the darkest
+  pixel as the line centre, which reads strong lines 4–6 px upstream because
+  lines are darkest at their upstream edge. It was replaced by the
+  half-depth centre. The second version checked cassettes with no reported
+  value at a time when their boxes did not apply. Both earlier CSVs were kept
+  as `box_check.v1_*.csv`, `v2_*` and `v3_*`. Pictures from those runs were
+  overwritten; they are regenerated from the videos. Pictures now get a new
+  name per run.
+- **Finding, not acted on.** At the latest reported time point, 6 of 25
+  cassettes with a visible test line have their test box 3.5–5 px from the
+  line centre (KF 18, 31, 41, 42, 59, 61). Their measured C-to-T is 4–5 px
+  shorter than 81.9 × scale. A rough estimate from the frames: centring the box
+  would raise the test contrast by about 10–23% for these cassettes. The team
+  decided to keep 81.9 px, so nothing was changed; this is reported for a
+  decision.

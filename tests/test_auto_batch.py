@@ -137,6 +137,81 @@ class SetupVoteTest(unittest.TestCase):
             self.assertIn("speckled mat", rows[0]["setup_checked_note"])
 
 
+class ThreeCassetteTest(unittest.TestCase):
+    def test_three_cassettes_get_slots_a_b_c_top_to_bottom(self):
+        canvas = np.full((1240, 1000), 60, np.uint8)
+        for y0 in (40, 460, 880):
+            canvas[y0:y0 + TEMPLATE.shape[0], 120:120 + TEMPLATE.shape[1]] = TEMPLATE
+        for k in (0, 1):
+            frame = np.ascontiguousarray(np.rot90(canvas, -k))
+            got_k, found = ar.find_cassettes(frame, ar.load_templates(), max_cassettes=core.MAX_CASSETTES)
+            ar.assign_slots(found)
+            self.assertEqual(got_k, k)
+            self.assertEqual([c.slot for c in found], ["A", "B", "C"])
+            self.assertEqual([round(c.y) for c in sorted(found, key=lambda c: c.slot)], [40, 460, 880])
+
+    def test_three_strip_names(self):
+        import auto_logbook as lb
+        p = lb.parse_logbook_name("KF 66, 67, 68 1K, 2K, 3K.MOV")
+        self.assertEqual((p["strips"], p["values"]), ([66, 67, 68], [1000.0, 2000.0, 3000.0]))
+        rows, remarks = lb.sheet_rows("KF 66, 67, 68 1K, 2K, 3K.MOV", ["A", "C"], {})
+        self.assertEqual([r["strip"] for r in rows], ["KF 66", "KF 68"])
+        self.assertIn("KF 67 (slot B)", remarks[0])
+
+
+class BoxCheckTest(unittest.TestCase):
+    def _frame(self, line_x=None):
+        g = np.full((120, 300), 200.0)
+        if line_x is not None:
+            g[:, line_x - 4:line_x + 4] -= 30.0       # 8 px wide vertical line
+        return g
+
+    def test_box_on_off_and_no_line(self):
+        import auto_boxcheck as bc
+        box = (94, 30, 12, 60)                       # centred on x = 100
+        off, depth, verdict = bc.line_check(self._frame(100), box)
+        self.assertEqual(verdict, "on its line")
+        self.assertLess(abs(off), 1.0)
+        self.assertGreater(depth, 20)
+        off, _, verdict = bc.line_check(self._frame(106), box)
+        self.assertAlmostEqual(off, 6.0, delta=1.0)
+        self.assertTrue(verdict.startswith("off its line"))
+        self.assertEqual(bc.line_check(self._frame(None), box)[2], "no visible line here")
+
+    def test_wells_direction_from_boxes(self):
+        import auto_boxcheck as bc
+        c = {"roi_control_xywh": "100 50 12 60", "roi_test_xywh": "182 50 12 60", "c_to_t_used_px": "81.9"}
+        self.assertEqual(bc.geometry(c, (400, 600))["wells_point_in_picture"], "right")
+        c = {"roi_control_xywh": "100 182 60 12", "roi_test_xywh": "100 100 60 12", "c_to_t_used_px": "81.9"}
+        self.assertEqual(bc.geometry(c, (400, 600))["wells_point_in_picture"], "up")
+
+
+class LogbookNameTest(unittest.TestCase):
+    def test_names_from_the_november_logbook(self):
+        import auto_logbook as lb
+        p = lb.parse_logbook_name("KF 31, 32 10K, 50K.MOV")
+        self.assertEqual((p["strips"], p["group"], p["values"]), ([31, 32], lb.GROUP_NS1, [10000.0, 50000.0]))
+        p = lb.parse_logbook_name("KF 18, 19 (1to 4, 1 to 16) Positive Control.MOV")
+        self.assertEqual((p["group"], p["values"], p["unit"]), (lb.GROUP_PC, [4.0, 16.0], lb.UNIT_DILUTION))
+        p = lb.parse_logbook_name("KF 16, 17 PBS + BSA ( sol. added to K17 first) .MOV")
+        self.assertEqual((p["group"], p["values"]), (lb.GROUP_BSA, [0.0, 0.0]))
+        self.assertEqual(lb.parse_logbook_name("KF 07 - PBS 3 min video.mp4")["values"], [0.0])
+        self.assertEqual(lb.parse_logbook_name("KF 8 & KF 9- PBS + BSA.MOV")["strips"], [8, 9])
+        self.assertEqual(lb.parse_logbook_name("KF 20 Positive Control ( discarded) .mp4")["status"], "discarded")
+        self.assertTrue(lb.parse_logbook_name("wasted.MOV")["problems"])
+        rows, remarks = lb.sheet_rows("KF 63, 64 2K, 10K.MOV", ["A"], {})
+        self.assertEqual((rows[0]["strip"], rows[0]["value"]), ("KF 63", "2000"))
+        self.assertIn("KF 64", remarks[0])
+
+    def test_appended_rows_follow_the_existing_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "samples_to_fill.csv").write_text("video,slot,status,notes\nold.mov,A,use,x\n")
+            outputs.append_sample_rows(out, [{"video": "new.mov", "slot": "B", "status": "discarded", "group": "PBS"}])
+            rows = list(csv.DictReader((out / "samples_to_fill.csv").open()))
+            self.assertEqual(rows[1], {"video": "new.mov", "slot": "B", "status": "discarded", "notes": ""})
+
+
 class SignalTest(unittest.TestCase):
     def test_start_ignores_hovering_pipette(self):
         t = np.arange(0, 120.0)
@@ -345,7 +420,7 @@ class IncrementalTest(unittest.TestCase):
                 with (out / "samples_to_fill.csv").open(newline="") as stream:
                     reader = csv.DictReader(stream)
                     header, filled = reader.fieldnames, list(reader)
-                filled[0].update(sample="buffer", ng_per_ml="0", status="use")
+                filled[0].update(group="PBS + 1% BSA", value="0", unit="ng/mL", status="use")
                 with (out / "samples_to_fill.csv").open("w", newline="") as stream:
                     writer = csv.DictWriter(stream, fieldnames=header)
                     writer.writeheader()
@@ -354,7 +429,7 @@ class IncrementalTest(unittest.TestCase):
                 self.assertEqual(len(outputs.read_jsonl(out / "ledger.jsonl")), 1)
                 self.assertEqual((out / "cassettes.jsonl").read_text(), cassettes1)
                 results = {r["slot"]: r for r in csv.DictReader((out / "results.csv").open())}
-                self.assertEqual(results["A"]["sample"], "buffer")
+                self.assertEqual((results["A"]["sample"], results["A"]["ng_per_ml"]), ("PBS + 1% BSA", "0"))
                 # a new video: only it is analysed, records are appended
                 write_video(folder / "second.avi", 150, starts={"A": 20}, positives={})
                 auto_batch.main(args)

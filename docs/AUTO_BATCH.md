@@ -25,6 +25,8 @@ through the unchanged `analyze_recording()`.
 | `check_sheet.html` | every cassette with its boxes on an early and a late frame and a small contrast-vs-time plot; problems first |
 | `calibration_report.md` | blank (buffer-only) mean, SD and limit of blank per time point, pooled and per phone; contrast vs ng/mL; what was excluded and why |
 | `samples_to_fill.csv` | one row per detected cassette of videos whose names do not say what was tested; fill it in and run again |
+| `box_check.csv`, `pictures/*_boxcheck_*.jpg` | does each box sit on its line; which way the wells point in the picture; position of each cassette (see below) |
+| `orientation_checked.csv` | which way round each video's cassettes sit on their holder or mat, checked by eye |
 | `cassettes.jsonl`, `ledger.jsonl` | append-only master records (one line per cassette / per video) |
 | `cassettes/<video>_<slot>_<sha>/` | the `analyze_recording` outputs: `trace.csv`, `summary.json`, `report.md` |
 | `tracks/<sha>.csv` | per-second position, well and membrane signals for each cassette |
@@ -37,17 +39,30 @@ anything (`--rebuild-only` skips even the folder scan).
 
 ## Sample information without typing
 
-Name videos like `2026-11-20_A-buffer_B-NS1-1000ng.mov` (single cassette:
-`2026-11-20_A-buffer.mov`; `A-empty` or `A-discarded` are understood). For
-other names, fill in `samples_to_fill.csv`: `sample`, `ng_per_ml`, `status`
-(`use`, `discarded` or `empty_slot`), `cassette_lot`, `notes`. Rows are only
-ever appended, never changed, so your entries are safe. A cassette with status
-`discarded` or `empty_slot`, or without a sample, stays in `results.csv` with
-the reason but never enters the calibration numbers. The `notes` column starts
-with the file's path; if the file name says `discarded`, `not of use` or
-`wasted`, `status` is pre-filled as `discarded` (change it if that is wrong).
-Names such as `KF 16, 17 PBS + BSA` are not turned into samples automatically:
-which cassette is A and which is B, and the units of `100K`, must come from you.
+Logbook names are read automatically (rules from the team, 20 Nov 2026, in
+`src/auto_logbook.py`). For example, `KF 31, 32 10K, 50K.MOV` means strip KF 31
+(slot A, the upper cassette when the wells point right) at 10 000 ng/mL and
+KF 32 (slot B) at 50 000 ng/mL. `K` = thousand ng/mL, and a plain number is
+ng/mL (recombinant NS1 in PBS + 1% BSA, nominal). `PBS` and `PBS + BSA` are
+blanks. `Positive Control (1to4, …)` is the kit control at 1 part in N
+(relative units). Names containing `discarded`, `not of use` or `wasted` get
+status `discarded`. Line strength is never used to decide which strip is which.
+
+`samples_to_fill.csv` has one row per detected cassette. It is matched to the
+results by the video's SHA-256, so renames are fine. Its columns are:
+`current_file, slot, strip, group, value, unit, status, series, recording_date,
+phone, eye_15min, eye_20min, cassette_lot, thumbnail, name_notes, notes,
+filled_from, video, video_sha256`. `series` comes from the recording date
+(e.g. `NS1 pilot 2026-11`), so this series is never confused with the October
+KF-0xx recordings. `eye_15min` and `eye_20min` (line / faint / no line) are
+for the logbook readings. New videos get their rows filled from the name when
+they are first analysed. Anything that cannot be read is printed and left
+blank, never guessed. To refill the whole sheet from the current names, run
+`python scripts/fill_samples_from_names.py recordings/`. It keeps the previous
+sheet as a dated copy and refuses if anything was typed by hand. Names like
+`2026-11-20_A-buffer_B-NS1-1000ng.mov` are still understood too. A cassette with
+status `discarded` or `empty_slot`, or without a group, stays in `results.csv`
+with the reason but never enters the calibration numbers.
 
 ## The detectors in two sentences each
 
@@ -121,6 +136,38 @@ which cassette is A and which is B, and the units of `100K`, must come from you.
 - When no cassette is found at all, the saved `templates/newcad.json` /
   `oldcad.json` regions are used with `batch_regions.py`'s alignment; such rows
   have no start time and stay out of the calibration.
+
+## Up to three cassettes, orientation, and boxes on their lines
+
+A run may hold up to three cassettes (`MAX_CASSETTES = 3` in
+`src/auto_batch_core.py`). Slots are A, B, C from top to bottom when the wells
+point right, and names with three strips (`KF 66, 67, 68 1K, 2K, 3K`) pair the
+same way. On 20 Nov no video had a third cassette; the counts were the same as
+with two.
+
+After the analysis, each cassette gets a box check (`src/auto_boxcheck.py`,
+also run on its own with `python scripts/auto_box_check.py recordings/`):
+
+- **Where placed.** On the last frames, where the detector found the cassette,
+  with the boxes as placed. The darkest point across each line box (within
+  ±15 px of its centre) finds the line. The line's centre is the middle of the
+  run darker than half its depth. "On its line" means within 3 px of the box
+  centre. A line shallower than 2.5 DN is "no visible line here" (a buffer's
+  test line, for example).
+- **As used.** At the latest reported time point, with the boxes exactly as
+  used for that value (after any movement correction). A cassette with no
+  reported value needs no second check.
+- **Orientation and position.** `wells_point_in_picture` (right, down, left,
+  up) comes from the control-to-test direction. `position_along_pct` and
+  `position_across_pct` give the control line's distance from the picture
+  centre in % of the cassette length. `offset_to_other_cassettes_pct` shows a
+  cassette pushed further along its slot than its neighbour.
+  `orientation_on_support` (from `orientation_checked.csv`) is the by-eye
+  check of which way round the cassette sits on its holder or mat.
+
+`results.csv` and the check sheet show all of these, with a picture of both
+checks for each cassette. The check is append-only. Re-checking means moving
+`box_check.csv` aside under a new name; the pictures get a new name each run.
 
 ## Correcting a setup label by eye
 

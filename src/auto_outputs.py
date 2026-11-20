@@ -20,8 +20,11 @@ import numpy as np
 import auto_signals as sig
 import auto_sources as srcinfo
 
-SAMPLE_FIELDS = ["video", "slot", "thumbnail", "sample", "ng_per_ml", "status", "cassette_lot", "phone", "notes"]
+SAMPLE_FIELDS = ["current_file", "slot", "strip", "group", "value", "unit", "status", "series", "recording_date",
+                 "phone", "eye_15min", "eye_20min", "cassette_lot", "thumbnail", "name_notes", "notes", "filled_from",
+                 "video", "video_sha256"]
 STATUSES = {"use", "discarded", "empty_slot"}
+SHEET_EXTRA = ("strip", "group", "value", "unit", "series", "recording_date", "eye_15min", "eye_20min")
 Z_LOB = 1.645
 
 
@@ -56,20 +59,28 @@ def read_samples(out_dir: Path) -> dict[tuple[str, str], dict]:
     with path.open(newline="", encoding="utf-8-sig") as stream:
         rows = list(csv.DictReader(stream))
     out = {}
-    for row in rows:  # a later row for the same cassette wins
-        out[(row.get("video", "").strip(), row.get("slot", "").strip())] = {k: (v or "").strip() for k, v in row.items()}
+    for row in rows:  # a later row for the same cassette wins; found by SHA-256 or by the analysed name
+        clean = {k: (v or "").strip() for k, v in row.items() if k is not None}
+        out[(clean.get("video", ""), clean.get("slot", ""))] = clean
+        if clean.get("video_sha256"):
+            out[("sha256:" + clean["video_sha256"], clean.get("slot", ""))] = clean
     return out
 
 
 def append_sample_rows(out_dir: Path, rows: list[dict]) -> int:
     path = out_dir / "samples_to_fill.csv"
     existing = read_samples(out_dir)
-    new = [r for r in rows if (r["video"], r["slot"]) not in existing]
+    new = [r for r in rows if (r["video"], r["slot"]) not in existing
+           and ("sha256:" + r.get("video_sha256", ""), r["slot"]) not in existing]
     if not new:
         return 0
     write_header = not path.exists()
+    fields = SAMPLE_FIELDS
+    if not write_header:   # append in the file's own column order, whatever version wrote it
+        with path.open(newline="", encoding="utf-8-sig") as stream:
+            fields = next(csv.reader(stream), None) or SAMPLE_FIELDS
     with path.open("a", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=SAMPLE_FIELDS, extrasaction="ignore")
+        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
         if write_header:
             writer.writeheader()
         writer.writerows(new)
@@ -83,12 +94,17 @@ def sample_for(cassette: dict, samples: dict) -> dict:
         info = dict(parsed[cassette["slot"]])
         info.update(source="filename", cassette_lot="", notes="")
         return info
-    row = samples.get((cassette["video"], cassette["slot"]))
+    row = (samples.get(("sha256:" + cassette.get("video_sha256", ""), cassette["slot"]))
+           or samples.get((cassette["video"], cassette["slot"])))
     if row:
         status = row.get("status", "").lower()
-        return {"sample": row.get("sample", ""), "ng_per_ml": row.get("ng_per_ml", ""),
+        # current sheet: group / value / unit; older sheets: sample / ng_per_ml
+        ng = row.get("ng_per_ml", "") or (row.get("value", "") if row.get("unit", "") == "ng/mL" else "")
+        info = {"sample": row.get("sample", "") or row.get("group", ""), "ng_per_ml": ng,
                 "status": status, "cassette_lot": row.get("cassette_lot", ""),
                 "notes": row.get("notes", ""), "source": "samples_to_fill.csv"}
+        info.update({k: row.get(k, "") for k in SHEET_EXTRA})
+        return info
     return {"sample": "", "ng_per_ml": "", "status": "", "cassette_lot": "", "notes": "", "source": "not filled in"}
 
 
@@ -105,8 +121,12 @@ def is_blank(info: dict) -> bool:
 # ----------------------------------------------------------------- results ---
 
 TP = [f"{m}min" for m in sig.TIME_POINTS_MIN]
+BOX_FIELDS = ["wells_point_in_picture", "orientation_on_support", "position_along_pct", "position_across_pct",
+              "offset_to_other_cassettes_pct", "end_control_box_check", "end_test_box_check", "check_time_s",
+              "control_box_check", "control_box_offset_px", "test_box_check", "test_box_offset_px", "picture_boxcheck"]
 RESULT_FIELDS = (
     ["video", "current_file", "slot", "setup", "phone", "source_kind", "recompressed_suspect", "sample", "ng_per_ml", "status",
+     "strip", "group", "value", "unit", "series", "recording_date", "eye_15min", "eye_20min",
      "cassette_lot", "sample_source", "included_in_calibration", "exclusion_reason",
      "region_method", "region_confidence", "setup_confidence", "setup_auto", "setup_checked_note", "template_match", "control_line_snr",
      "start_s", "start_method", "membrane_wet_s", "front_at_test_s", "front_at_control_s",
@@ -120,7 +140,8 @@ RESULT_FIELDS = (
     + ["rejected_frames", "sampled_frames", "grey_min_dn", "grey_max_dn", "grey_clipped_max_fraction",
        "streak_dn", "measured_c_to_t_px", "c_to_t_used_px", "flags", "filename_note", "notes",
        "roi_test_xywh", "roi_control_xywh", "roi_background_xywh", "roi_grey_xywh",
-       "picture_regions", "picture_plot", "thumbnail", "analysis_dir", "video_sha256", "run_id", "analysed_utc"])
+       "picture_regions", "picture_plot", "thumbnail", "analysis_dir", "video_sha256", "run_id", "analysed_utc"]
+    + BOX_FIELDS)
 
 
 def exclusion(c: dict, info: dict) -> str:
@@ -159,11 +180,28 @@ def read_setup_corrections(out_dir: Path) -> dict[str, dict]:
                 for r in csv.DictReader(stream) if (r.get("video_sha256") or "").strip() and (r.get("setup") or "").strip()}
 
 
-def build_rows(cassettes: list[dict], samples: dict, setup_corrections: dict | None = None) -> list[dict]:
+ORIENTATION_FIELDS = ["video_sha256", "file", "orientation_on_support", "checked_by", "note"]
+
+
+def read_orientation_checks(out_dir: Path) -> dict[str, dict]:
+    """orientation_checked.csv: which way round each video's cassettes sit on their holder or mat, by eye."""
+    path = out_dir / "orientation_checked.csv"
+    if not path.exists():
+        return {}
+    with path.open(newline="", encoding="utf-8-sig") as stream:
+        return {r["video_sha256"].strip(): r for r in csv.DictReader(stream) if (r.get("video_sha256") or "").strip()}
+
+
+def build_rows(cassettes: list[dict], samples: dict, setup_corrections: dict | None = None,
+               box_checks: dict | None = None, orientation_checks: dict | None = None) -> list[dict]:
     rows = []
     for c in cassettes:
         info = sample_for(c, samples)
         row = {k: c.get(k, "") for k in RESULT_FIELDS}
+        box = (box_checks or {}).get((c.get("video_sha256", ""), c.get("slot", "")), {})
+        row.update({k: box.get(k, "") for k in BOX_FIELDS})
+        row["orientation_on_support"] = (orientation_checks or {}).get(c.get("video_sha256", ""), {}).get(
+            "orientation_on_support", "")
         row["setup_auto"] = c.get("setup", "")
         fix = (setup_corrections or {}).get(c.get("video_sha256", ""))
         if fix:
@@ -171,6 +209,7 @@ def build_rows(cassettes: list[dict], samples: dict, setup_corrections: dict | N
             row["setup_checked_note"] = f"checked by eye ({fix.get('checked_by', '')}): {fix.get('reason', '')}"
         row.update(sample=info["sample"], ng_per_ml=info["ng_per_ml"], status=info["status"],
                    cassette_lot=info["cassette_lot"], notes=info["notes"], sample_source=info["source"])
+        row.update({k: info.get(k, "") for k in SHEET_EXTRA})
         reason = exclusion(c, info)
         row["exclusion_reason"] = reason
         row["included_in_calibration"] = "no" if reason else "yes"
@@ -209,7 +248,9 @@ def write_check_sheet(rows: list[dict], videos: list[dict], out_dir: Path, path:
              f"initial-scale=1'><title>Auto batch check</title><style>{css}</style></head><body>",
              "<h1>KinetiFlow automatic batch: region and trace check</h1>",
              f"<p>Run {html.escape(run_id)}. {len(rows)} cassettes from {len(videos)} videos. Cassettes with "
-             "problems come first. Left picture: about 1 min after this cassette's start; right: last frame. "
+             "problems come first. Box check: each box on its line on the last frames and, where a value is "
+             "reported, at that time point (top/bottom panels). Left picture: about 1 min after this cassette's "
+             "start; right: last frame. "
              "Pictures are turned so the sample well points right (liquid flows right to left; C is the left "
              "line).</p>",
              "<p class='legend'>Boxes:<span style='background:#f00'></span>test<span style='background:#0a0'></span>"
@@ -232,19 +273,48 @@ def write_check_sheet(rows: list[dict], videos: list[dict], out_dir: Path, path:
             + (f"(now <i>{html.escape(str(r['current_file']))}</i>) " if r.get('current_file') and
                Path(str(r['current_file'])).name != r['video'] else "")
             + f"slot <b>{html.escape(r['slot'])}</b> &middot; {html.escape(str(r['setup']))} &middot; "
-            f"{html.escape(str(r['phone']))}<br>sample: {html.escape(r['sample'] or '(not filled in)')} "
-            f"{html.escape(str(r['ng_per_ml']))} &middot; status {html.escape(r['status'] or '-')}<br>"
+            f"{html.escape(str(r['phone']))}<br>{html.escape(str(r.get('strip') or ''))} "
+            f"{html.escape(r['sample'] or '(sample not filled in)')} "
+            f"{html.escape(str(r.get('value') or r['ng_per_ml']))} {html.escape(str(r.get('unit') or ''))} "
+            f"&middot; status {html.escape(r['status'] or '-')} &middot; {html.escape(str(r.get('series') or ''))}<br>"
             f"regions: {html.escape(str(r['region_method']))}, confidence {r['region_confidence']} &middot; "
             f"start {r['start_s']} s ({html.escape(str(r['start_method']))}) &middot; front at T/C "
             f"{r['front_at_test_s']}/{r['front_at_control_s']} s &middot; cleared {r['clearing_s']} s "
             f"&middot; moved: {html.escape(str(r['move_type']))}{flags}"
             f"<table><tr><th></th>{''.join(f'<th>{t}</th>' for t in TP)}</tr><tr><th>T</th>{tp}</tr>"
             f"<tr><th>C</th>{cp}</tr></table></div>"
+            + _box_html(r)
             + (f"<img src='{html.escape(r['picture_regions'])}' width='420' loading='lazy' alt='regions'>" if r.get("picture_regions") else "")
             + (f"<img src='{html.escape(r['picture_plot'])}' width='468' loading='lazy' alt='trace'>" if r.get("picture_plot") else "")
             + "</div>")
     parts.append("</body></html>")
     path.write_text("\n".join(parts))
+
+
+def _verdict(text) -> str:
+    t = str(text or "")
+    if not t:
+        return "<span>not checked</span>"
+    good = t == "on its line" or t.startswith("not needed")
+    return f"<span class='{'ok' if good else 'flags'}'>{html.escape(t)}</span>"
+
+
+def _box_html(r: dict) -> str:
+    """Box-on-line check and orientation, from box_check.csv / orientation_checked.csv."""
+    if not r.get("end_control_box_check") and not r.get("picture_boxcheck"):
+        return "<div class='meta'><b>Boxes on lines:</b> not checked (no regions)</div>"
+    as_used = ("" if str(r.get("control_box_check", "")).startswith("not needed")
+               else f"<br>As used at {r.get('check_time_s')} s: control {_verdict(r.get('control_box_check'))}, "
+                    f"test {_verdict(r.get('test_box_check'))}")
+    return (f"<div class='meta'><b>Boxes on lines</b> (3 px tolerance). Where placed (last frames): control "
+            f"{_verdict(r.get('end_control_box_check'))}, test {_verdict(r.get('end_test_box_check'))}{as_used}<br>"
+            f"Wells point {html.escape(str(r.get('wells_point_in_picture') or '?'))} in the picture; on its support: "
+            f"{html.escape(str(r.get('orientation_on_support') or 'not checked'))}; position along/across "
+            f"{r.get('position_along_pct')}/{r.get('position_across_pct')} % of the cassette length"
+            + (f"; offset to the other cassette(s) {html.escape(str(r.get('offset_to_other_cassettes_pct')))} %"
+               if r.get("offset_to_other_cassettes_pct") else "")
+            + (f"<br><img src='{html.escape(r['picture_boxcheck'])}' width='420' loading='lazy' alt='boxes on lines'>"
+               if r.get("picture_boxcheck") else "") + "</div>")
 
 
 def _fmt(v):

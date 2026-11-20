@@ -36,7 +36,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import auto_batch_core as core  # noqa: E402
+import auto_boxcheck as boxcheck  # noqa: E402
 import auto_frames as af  # noqa: E402
+import auto_logbook as logbook  # noqa: E402
 import auto_outputs as outputs  # noqa: E402
 import auto_sources as srcinfo  # noqa: E402
 
@@ -67,19 +69,34 @@ def load_setup_refs() -> dict:
     return {p.stem.replace("setup_", ""): np.load(p) for p in sorted(TEMPLATES.glob("setup_*.npy"))}
 
 
-def rebuild(out_dir: Path, run_dir: Path, run_id: str, current: dict | None = None) -> list[dict]:
-    """results.csv, check sheet and calibration report from the append-only records."""
+def latest_records(out_dir: Path) -> tuple[list[dict], dict]:
+    """Cassette records of each video's latest successful run, and the latest ledger entry per video."""
     ledger = outputs.read_jsonl(out_dir / "ledger.jsonl")
-    latest_ok = {}
+    latest_ok, videos_latest = {}, {}
     for entry in ledger:
         if not entry.get("error"):
             latest_ok[entry["video_sha256"]] = entry["run_id"]
+        videos_latest[entry["video_sha256"]] = entry
     cassettes = [c for c in outputs.read_jsonl(out_dir / "cassettes.jsonl")
                  if latest_ok.get(c["video_sha256"]) == c["run_id"]]
-    videos_latest = {}
-    for entry in ledger:
-        videos_latest[entry["video_sha256"]] = entry
-    rows = outputs.build_rows(cassettes, outputs.read_samples(out_dir), outputs.read_setup_corrections(out_dir))
+    return cassettes, videos_latest
+
+
+def box_check(out_dir: Path, folder_hashes: dict[Path, str], log=print) -> int:
+    """Box-on-line check, orientation and position for cassettes not checked yet."""
+    cassettes, videos = latest_records(out_dir)
+    paths = {}
+    for video, sha in folder_hashes.items():
+        paths.setdefault(sha, video)
+    turns = {sha: e.get("canonical_turns", 0) for sha, e in videos.items()}
+    return boxcheck.run(out_dir, cassettes, paths, turns, log=log)
+
+
+def rebuild(out_dir: Path, run_dir: Path, run_id: str, current: dict | None = None) -> list[dict]:
+    """results.csv, check sheet and calibration report from the append-only records."""
+    cassettes, videos_latest = latest_records(out_dir)
+    rows = outputs.build_rows(cassettes, outputs.read_samples(out_dir), outputs.read_setup_corrections(out_dir),
+                              boxcheck.read_checks(out_dir), outputs.read_orientation_checks(out_dir))
     for r in rows:   # files may have been renamed or moved since they were analysed
         r["current_file"] = (current or {}).get(r.get("video_sha256", ""), "(not in the folder now)")
     for name, writer in (("results.csv", lambda p: outputs.write_results(rows, p)),
@@ -153,19 +170,28 @@ def main(argv=None) -> int:
                 outputs.append_jsonl(out_dir / "cassettes.jsonl", result["cassettes"])
                 if result.get("traceback"):
                     (run_dir / f"error_{entry['video_sha256'][:12]}.txt").write_text(result["traceback"])
-                if srcinfo.parse_filename(video) is None:
-                    hint = srcinfo.discard_hint(video)
+                if srcinfo.parse_filename(video) is None and result["cassettes"]:
                     rel = video.relative_to(folder) if video.is_relative_to(folder) else video
-                    outputs.append_sample_rows(out_dir, [
-                        {"video": video.name, "slot": c["slot"], "thumbnail": c.get("thumbnail", ""),
-                         "sample": "", "ng_per_ml": "", "status": "discarded" if hint else "", "cassette_lot": "",
-                         "phone": c.get("phone", ""),
-                         "notes": f"file: {rel}" + (f" (status pre-filled: file name says '{hint}')" if hint else "")}
-                        for c in result["cassettes"]])
+                    date = logbook.recording_date(info.get("creation_time", ""))
+                    base = {"video": video.name, "video_sha256": entry["video_sha256"], "current_file": str(rel),
+                            "series": logbook.series_for(date), "recording_date": date,
+                            "phone": info.get("device", ""), "notes": ""}
+                    sheet, remarks = logbook.sheet_rows(video.name, [c["slot"] for c in result["cassettes"]], base)
+                    thumbs = {c["slot"]: c.get("thumbnail", "") for c in result["cassettes"]}
+                    for row in sheet:
+                        row["thumbnail"] = thumbs.get(row["slot"], "")
+                        row["notes"] = "; ".join(remarks)
+                    outputs.append_sample_rows(out_dir, sheet)
+                    if remarks:
+                        print(f"    sample sheet, {video.name}: " + "; ".join(remarks), flush=True)
                 status = result["error"] or f"{len(result['cassettes'])} cassette(s), setup {info.get('setup')}"
                 print(f"[{i}/{len(todo)}] {video.name}: {status}  ({(time.time() - t0) / 60:.1f} min)", flush=True)
     if not args.keep_cache and cache_root.exists() and not any(cache_root.iterdir()):
         shutil.rmtree(cache_root, ignore_errors=True)
+    if not args.rebuild_only:
+        n_checked = box_check(out_dir, hashes)
+        if n_checked:
+            print(f"Box-on-line check done for {n_checked} cassette(s) (box_check.csv).")
     current = {}
     for video, sha in hashes.items():
         current.setdefault(sha, str(video.relative_to(folder)))
