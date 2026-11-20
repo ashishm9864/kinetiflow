@@ -220,6 +220,18 @@ class ReportHelpersTest(unittest.TestCase):
             self.assertTrue(math.isnan(rep.early_detection(row, 50.0, "all")))
 
 
+class BundleTest(unittest.TestCase):
+    def test_paths_made_relative_and_location_caught(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import auto_bundle as ab
+        text = f"{ab.ROOT}/auto_batch_out/cassettes/x/trace.csv and {Path.home()}/elsewhere"
+        clean = ab.clean_text(text)
+        self.assertNotIn(str(Path.home()), clean)
+        self.assertTrue(clean.startswith("auto_batch_out/cassettes/x/trace.csv"))
+        self.assertTrue(ab.LOCATION_RE.search("com.apple.quicktime.location.ISO6709: +12.9716+077.5946+920.000/"))
+        self.assertIsNone(ab.LOCATION_RE.search("t_seconds,test_contrast_dn\n-38.006,0.312,-0.065"))
+
+
 class LogbookNameTest(unittest.TestCase):
     def test_names_from_the_november_logbook(self):
         import auto_logbook as lb

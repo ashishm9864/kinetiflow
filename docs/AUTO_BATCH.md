@@ -169,6 +169,16 @@ also run on its own with `python scripts/auto_box_check.py recordings/`):
 checks for each cassette. The check is append-only. Re-checking means moving
 `box_check.csv` aside under a new name; the pictures get a new name each run.
 
+## Sending the results to the team
+
+`python scripts/auto_bundle.py --name report_bundle_<date>.zip` zips results,
+the sample sheet, the report with its figures, the check sheet with its
+pictures, the box and orientation checks, each cassette's `summary.json` and
+`trace.csv`, and `file_list.csv` (SHA-256, recording time, phone make/model,
+current name) into `auto_batch_out/`. It never includes videos. Paths are made
+relative to the repository. Every text file is checked for GPS-like content
+before it goes in, and an existing zip is never overwritten.
+
 ## Correcting a setup label by eye
 
 If the check sheet shows the wrong setup, add a row to

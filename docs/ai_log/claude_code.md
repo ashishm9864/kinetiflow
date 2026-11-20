@@ -313,3 +313,12 @@ committed.
 - The iPhone exposure finding (local light at each cassette, not automatic
   exposure) is in the report. The one-off scripts are now in
   `scripts/checks/`, with no absolute paths.
+
+**21 Nov: Step 4, the bundle**
+
+- `scripts/auto_bundle.py` made `auto_batch_out/report_bundle_2026-11-20.zip`
+  (10.2 MB, 309 files: report, 5 figures, check sheet with 177 pictures,
+  results, sample sheet, box/orientation/setup checks, 59 cassettes'
+  `summary.json` + `trace.csv`, `file_list.csv`, README). It contains no
+  videos and no location data (checked by pattern), and no absolute home
+  paths.
