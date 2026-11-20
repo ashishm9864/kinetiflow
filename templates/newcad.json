@@ -1,0 +1,65 @@
+{
+  "name": "newcad",
+  "source_video": "IMG_7911.MOV",
+  "reference_frame": "newcad_reference.png",
+  "reference_time_s": 1350.2516666666668,
+  "frame_size_wh": [
+    1080,
+    1920
+  ],
+  "slots": {
+    "A": {
+      "control": [
+        408,
+        514,
+        12,
+        34
+      ],
+      "test": [
+        490,
+        514,
+        12,
+        34
+      ],
+      "background": [
+        445,
+        514,
+        20,
+        34
+      ],
+      "grey": [
+        226,
+        516,
+        60,
+        40
+      ]
+    },
+    "B": {
+      "control": [
+        365,
+        1420,
+        12,
+        35
+      ],
+      "test": [
+        447,
+        1420,
+        12,
+        35
+      ],
+      "background": [
+        402,
+        1420,
+        20,
+        35
+      ],
+      "grey": [
+        190,
+        1413,
+        60,
+        40
+      ]
+    }
+  },
+  "made_by": "auto_batch on 2026-11-20 from the automatically detected regions (wells-right/portrait New CAD; well-bottom portrait Old CAD); approved layout from Step 0"
+}

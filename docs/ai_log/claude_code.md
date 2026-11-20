@@ -137,3 +137,114 @@ request left the volume blank. The default is still 60 µL, which gives the
 prereg's 11.4 µg per stage-1 session.
 
 Tests: `191 passed, 1 warning, 107 subtests passed in 150.33s`.
+
+## 2026-11-20: automatic batch analysis of pilot recordings (`auto-batch`)
+
+**Safety first.** Tag `ns1-study-safe-2026-11-20` at `7fd0b6e`. A one-line
+phone-app change in `docs/PILOT_BATCH.md` was stashed (`stash@{0}`), not
+dropped. `recordings/`, `auto_batch_out/` and `phone_capture/.lan/` were added
+to `.git/info/exclude`. Branch `auto-batch` was made from `ns1-series`, and every
+video was made read-only (`chmod a-w`; newly added ones too). Nothing was
+committed. `src/pilot_analysis.py`, `src/data_pipeline.py`,
+`scripts/analyze_ns1_series.py` and `docs/PREREG_NS1_v1.md` are unchanged
+against the tag.
+
+**What was added (all new files).** `scripts/auto_batch.py` (one command,
+incremental by SHA-256, parallel), with `src/auto_frames.py`,
+`src/auto_regions.py`, `src/auto_signals.py`, `src/auto_sources.py`,
+`src/auto_outputs.py`, `src/auto_batch_core.py`,
+`scripts/auto_batch_validate.py`, `templates/auto/*`, `templates/newcad.json`,
+`templates/oldcad.json`, `docs/AUTO_BATCH.md` and `tests/test_auto_batch.py`.
+`scripts/batch_regions.py`, its test and its doc were copied in unchanged from
+the team's incoming folder and serve as the fallback.
+
+**How the study code is reused.** Each video is decoded once at 1 Hz with
+the unchanged `data_pipeline.iter_frames`. Each cassette then goes through the
+unchanged `pilot_analysis.analyze_recording`, which receives those same frames
+(`iter_frames` patched only for that call). A test checks that `trace.csv` and
+its provenance hashes are byte-identical to a direct call. `detect_front` is
+imported read-only from `scripts/analyze_ns1_series.py`.
+
+**Decisions and findings.**
+- Regions come from template matching, not typed coordinates. Three cassette
+  pictures are used:
+  - the full cassette (IMG_7911);
+  - its downstream half, for wells outside the frame (VID20261120101053);
+  - the cassette in the black two-slot box, added on 20 Nov after the first
+    box videos (`KF 51, 52 100K`) were missed.
+
+  The box picture has no well end, so on its own it cannot tell which way
+  round a cassette lies. It is limited to scales 0.9–1.1 and must beat the
+  other two pictures by 0.2 in match score.
+- The test line sits at a fixed 81.9 template px from the control line. This
+  is the median of 7 New CAD cassettes with both lines visible; the Old CAD
+  measurements (n=2 at the time, 77.6–79.9) were not used.
+- Before the window and control-line search, the first frames are lined up
+  with the last ones for each cassette. Several cassettes moved 15–110 px
+  between the start and end of a video (e.g. KF 8 & 9 A: −73 px; PBS 01, 02:
+  −111 px along), and the early-minus-late comparison failed for them.
+- The existing 3 DN grey-reference screening was kept. On the iPhone videos
+  the white plastic brightens by 3–7 DN while the purple front passes
+  (auto-exposure), so many frames are rejected and many time points are
+  empty. This is reported, not tuned. The `*_all_frames` columns are a
+  labelled sensitivity version only.
+- `KF 020.mp4` (now `KF 20 Positive Control ( discarded) .mp4`) is a complete,
+  properly finalised 4.2 s OnePlus clip. It is not the 224 MB recording that
+  the 13 Oct KF-020 analysis used, so it is the wrong file, not a cut-short one.
+
+**First full run (20 Nov, 22:20 IST): 42 videos, 61 cassettes.** The
+recordings were renamed and moved into `recordings/RECO /` (and
+`RECO /ONE PLUS /`) during the day. Videos are identified by SHA-256, so
+renames do not trigger re-analysis. `results.csv` gains a `current_file`
+column, and a file renamed while a run is in progress is retried on the
+next run.
+
+| Measure | Result |
+|---|---|
+| Start time found | 53 of 61 cassettes (well 28, membrane 25) |
+| Contrast values (main rule) at 2 / 4 / 6 / 7 / 10 / 15 min | 0 / 11 / 16 / 15 / 14 / 11 |
+| Same, labelled all-frames sensitivity | 0 / 16 / 28 / 28 / 27 / 29 |
+
+- **2 min:** the background had not cleared yet for any cassette.
+- **15 min:** empty because of grey screening (18), movement (18), no start
+  (7), the video ending (3), and clearing (2).
+- **Movement:** 18 of 61 cassettes lose their 15-min value under the
+  movement rule; 13 of these are OnePlus/Old CAD.
+- **Grey screening:** frames rejected per cassette, median 65 % on the
+  iPhone vs 6 % on the OnePlus.
+- **C-to-T, measured** (T line clearly visible; template px): New CAD median
+  80.2 (n=23), Old CAD 81.4 (n=10). The analysis uses 81.9, which was fixed
+  before this run; this is reported, not changed.
+- **Slot order:** in 15 of 17 two-cassette videos, B (lower, wells right)
+  received its sample first. This matches the file name
+  `KF 16, 17 … (sol. added to K17 first)` if A = the first number.
+- **IMG_7856 (now `KF 01, 02 - PBS.MOV`):** the plastic grey reference of
+  cassette A reaches 252 DN, fully clipped in some frames. It is therefore not
+  below 250 DN throughout.
+
+Tests after the last change: `209 passed, 1 warning, 107 subtests passed in
+113.31s` (193 before plus 16 new in `tests/test_auto_batch.py`). Nothing
+committed.
+
+**Team decisions (20 Nov, evening) and changes before the first commit**
+
+- **Kept unchanged by the team's decision:** the grey screening (3 DN against
+  the first frame; all-frames values stay a labelled secondary check), the
+  movement rule as applied, and the C-to-T distance of 81.9 px.
+- **Setup labels.** KF 07, KF 37 and KF 65 (OnePlus, speckled mat) had been
+  labelled New CAD. The classifier had looked only at the last frames, which
+  were dark in all three. It now averages the scores over six frames spread
+  through the video. On all 40 videos longer than 20 s this gives Old CAD for
+  every OnePlus video and New CAD for every iPhone video, which agrees with the
+  frames viewed by eye. The three existing rows were corrected through the new
+  `auto_batch_out/setup_corrections.csv`; the automatic label is kept in
+  `setup_auto`. Both setups use the same C-to-T distance, so no number changes.
+- **Validation script.** It now matches hand-marked videos to automatic rows by
+  SHA-256, because the files were renamed after the automatic run.
+- **Correction to the KF 020 note above.** The 4.2-s file (now
+  `KF 20 Positive Control ( discarded) .mp4`, recorded 17 Nov) is strip 20 of
+  the November series, a discarded positive control. It is not the October
+  KF-020 buffer recording from the paper. The two series are kept apart by a
+  `series` column from the recording date.
+- Tests at commit time: `211 passed, 1 warning, 107 subtests passed`
+  (2 new in `tests/test_auto_batch.py`).

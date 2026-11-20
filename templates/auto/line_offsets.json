@@ -1,0 +1,33 @@
+{
+  "description": "Fixed control-to-test distance in template pixels (scale 1); multiplied by each cassette's template scale. Measured 2026-11-20 on cassettes where both lines are clearly visible (darkening SNR >= 15 for both), early frame ~10 s vs late frame ~30 s before the end. Re-measure only deliberately; every run reports per-cassette measured distances for comparison.",
+  "unit": "px at template scale 1",
+  "newcad": 81.9,
+  "newcad_n": 7,
+  "newcad_iqr": [
+    81.5,
+    82.1
+  ],
+  "newcad_cassettes": [
+    "IMG_7871.MOV A: 81.0 px at scale 0.985",
+    "IMG_7872.MOV A: 81.9 px at scale 1.000",
+    "IMG_7872.MOV B: 81.9 px at scale 1.000",
+    "IMG_7874.MOV A: 81.2 px at scale 1.000",
+    "IMG_7874.MOV B: 83.9 px at scale 0.985",
+    "IMG_7911.MOV A: 77.9 px at scale 1.000",
+    "IMG_7911.MOV B: 81.9 px at scale 1.000"
+  ],
+  "oldcad": 81.9,
+  "oldcad_n": 2,
+  "oldcad_iqr": [
+    78.2,
+    79.3
+  ],
+  "oldcad_cassettes": [
+    "KF 023.mp4 A: 78.7 px at scale 0.985",
+    "VID20261120101053.mp4 A: 76.5 px at scale 0.985"
+  ],
+  "pooled": 81.9,
+  "pooled_n": 9,
+  "oldcad_note": "fewer than 3 cassettes with both lines; the pooled value 81.9 is used instead",
+  "oldcad_measured": 78.8
+}

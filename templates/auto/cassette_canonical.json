@@ -1,0 +1,52 @@
+{
+  "description": "Oscar Dengue NS1 cassette, canonical orientation: sample well on the RIGHT, liquid flows right to left. Cut from IMG_7911 (New CAD, top cassette) at 10 s. Coordinates are pixels inside this image.",
+  "source_video": "IMG_7911.MOV",
+  "source_time_s": 10.0,
+  "source_crop_xyxy": [
+    200,
+    370,
+    960,
+    690
+  ],
+  "window_membrane_xywh": [
+    157,
+    134,
+    240,
+    53
+  ],
+  "well_center_xy": [
+    658,
+    160
+  ],
+  "well_inner_radius": 32,
+  "well_outer_radius": 75,
+  "grey_plastic_xywh": [
+    30,
+    140,
+    60,
+    40
+  ],
+  "control_search_fraction": [
+    0.08,
+    0.42
+  ],
+  "default_c_to_t_fraction": 0.33,
+  "left_template": {
+    "file": "cassette_canonical_left.png",
+    "origin_offset_x": -360,
+    "description": "Downstream half of the cassette (Dengue NS-1 text, ||| marks, window). Used when the well end is outside the frame. Cut from VID20261120101053 (Old CAD) late frame, rescaled to template scale 1; its x=0 lies 360 px left of the main template's x=0."
+  },
+  "extra_templates": [
+    {
+      "name": "black_box",
+      "file": "cassette_canonical_blackbox.png",
+      "origin_offset_x": -130,
+      "description": "Cassette in the black 3D-printed two-slot box with the camera close (first seen in 'KF 51, 52 100K .MOV', 2026-11-20). Cut from that video's late frame (top cassette), rescaled by 1/0.96 so that the printed C/T letters line up with the main template; its x=0 lies 130 px left of the main template's x=0. The same layout (window, well, grey patch) applies. Only tried at scales 0.9-1.1 (the box fixes the camera distance) and only chosen when it fits at least 0.2 better than the general templates.",
+      "scale_range": [
+        0.9,
+        1.1
+      ],
+      "handicap": 0.2
+    }
+  ]
+}
