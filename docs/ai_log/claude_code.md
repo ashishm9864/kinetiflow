@@ -322,3 +322,22 @@ committed.
   `summary.json` + `trace.csv`, `file_list.csv`, README). It contains no
   videos and no location data (checked by pattern), and no absolute home
   paths.
+
+**21 Nov: Step 6, model v2 on real traces (branch `model-v2`)**
+
+- `src/model_v2.py`: the binding equation with a steady antigen supply, fitted
+  after clearing as plateau − amplitude × e^(−k·t). k starts from a generic NS1
+  range (38 kDa); in each fold it is pulled towards the training videos'
+  typical k. `scripts/model_v2_cv.py` runs leave-one-video-out with nested
+  conformal intervals. Nothing from the held-out video is used for fitting,
+  thresholds or intervals; its clearing is re-detected from its prefix alone.
+- Fixed before the first run: cut-offs 240/360 s, retest above ±10 DN, and a
+  2 DN spread floor (set after looking at six cassettes' fits, before any
+  cross-validation). The straight-line baseline was added after the first run
+  and is labelled so.
+- Result (all frames, 28 cassettes / 18 videos). At 6 min, v2 MAE is 3.3 DN vs
+  8.2 for the persistence baseline and 4.9 for the straight-line baseline,
+  with 92% coverage, a 14 DN median width and 6 retest flags. At 4 min, v2 is
+  not useful: 26 retest flags, and it is no better than the straight-line
+  baseline. The main rule (11 cassettes) is too small to calibrate intervals.
+  Details in `MODEL_V2_RESULTS.md`.
