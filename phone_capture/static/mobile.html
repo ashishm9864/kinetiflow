@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="KinetiFlow">
+<meta name="theme-color" content="#4e4e4e">
+<title>KinetiFlow</title>
+<!-- The server fills in the access token on the next lines (LAN mode); browsers fetch these without cookies. -->
+<link rel="manifest" href="/manifest.webmanifest__TOKEN_QUERY__">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png__TOKEN_QUERY__">
+<link rel="stylesheet" href="/static/mobile.css__TOKEN_QUERY__">
+</head>
+<body>
+<header class="bar"><h1>KinetiFlow</h1><span class="tag">Research pilot</span></header>
+<main>
+
+<section id="screen-home" class="screen">
+  <div id="connection" class="card note" role="status">Connecting to the Mac…</div>
+
+  <div class="card stack" id="new-run">
+    <h2>New recording</h2>
+    <label class="button" for="pick-camera">Use phone camera app</label>
+    <input id="pick-camera" class="file-input" type="file" accept="video/*" capture="environment">
+    <label class="button secondary" for="pick-existing">Choose existing video</label>
+    <input id="pick-existing" class="file-input" type="file" accept="video/*">
+    <p class="small"><b>Back up every recording</b> to a second place (Google Drive or an external
+      drive) today. The Mac keeps a read-only copy, but that is not a backup.</p>
+  </div>
+
+  <div class="card stack hidden" id="recent">
+    <h2>Recent recordings on the Mac</h2>
+    <ul class="checks" id="recent-list"></ul>
+  </div>
+
+  <details class="card hidden" id="saved">
+    <summary>Replay a saved analysis</summary>
+    <p class="small">Every analysis on the Mac, from the phone or the desktop page. Replay shows the saved curve
+      building up beside the video; nothing is analysed again.</p>
+    <ul class="checks" id="saved-list"></ul>
+  </details>
+
+  <details class="card" id="phone-details">
+    <summary>This phone</summary>
+    <ul id="capabilities" class="checks"></ul>
+  </details>
+
+  <details class="card hidden" id="cert-card">
+    <summary>Install the certificate (one time per phone)</summary>
+    <p>Needed for the home-screen app and for recording inside the app. The certificate only
+      makes this phone trust this Mac's own server.</p>
+    <p><a id="ca-link" class="button secondary" href="/ca">Download certificate</a></p>
+    <p><b>iPhone:</b> after downloading, open Settings › General › VPN &amp; Device Management,
+      tap the KinetiFlow/mkcert profile and Install. Then Settings › General › About ›
+      Certificate Trust Settings and switch on full trust for it.</p>
+    <p><b>Android:</b> Settings › Security › Encryption &amp; credentials › Install a certificate ›
+      CA certificate, and choose the downloaded rootCA.pem. Menu names vary by maker.</p>
+  </details>
+</section>
+
+<section id="screen-upload" class="screen hidden">
+  <div class="card stack">
+    <h2>Sending the video to the Mac</h2>
+    <div id="upload-name" class="small"></div>
+    <progress id="upload-progress" max="1" value="0"></progress>
+    <div id="upload-text" class="small" role="status">Starting…</div>
+    <p class="small">Keep this screen open until the upload finishes. If the connection drops, the upload
+      pauses and resumes from where it stopped.</p>
+    <p class="small hidden" id="upload-awake">This browser cannot keep the screen on by itself: set Auto-Lock to
+      Never for the upload (iPhone: Settings › Display &amp; Brightness › Auto-Lock), or tap the screen now and then.</p>
+    <button id="upload-cancel" class="secondary">Cancel</button>
+  </div>
+  <div id="upload-error" class="card note bad hidden"></div>
+  <div class="row hidden" id="upload-retry-row">
+    <button id="upload-retry">Resume</button><button id="upload-back" class="secondary">Back</button>
+  </div>
+</section>
+
+<section id="screen-prepared" class="screen hidden">
+  <div id="prep-status" class="card note" role="status">Checking the video on the Mac…</div>
+  <div class="card hidden" id="prep-details">
+    <h2>Video received</h2>
+    <div id="prep-recompressed" class="card note warn hidden"></div>
+    <ul id="prep-facts" class="checks"></ul>
+    <details><summary class="small">What the Mac did</summary><ol id="prep-steps" class="small"></ol></details>
+    <p class="small"><b>Back up this recording today</b> (Google Drive or an external drive).</p>
+  </div>
+  <div id="prep-auto" class="card note hidden" role="status"></div>
+  <div class="stack">
+    <button id="prep-next" class="hidden">Next: check the boxes</button>
+    <button id="prep-home" class="secondary">Back to start</button>
+  </div>
+</section>
+
+<section id="screen-auto" class="screen hidden">
+  <div id="auto-status" class="card note" role="status"></div>
+  <div class="card stack" id="auto-overview-card">
+    <h2>Check the boxes</h2>
+    <p class="small">The Mac found the cassettes and placed four boxes on each. Check that the
+      <b>test</b> and <b>control</b> boxes sit on their lines in both pictures of each cassette.</p>
+    <div class="legend" id="auto-legend">
+      <span style="--c:#c2185b">Test line</span><span style="--c:#1565c0">Control line</span>
+      <span style="--c:#2e7d32">Membrane background</span><span style="--c:#ef6c00">Grey reference</span>
+    </div>
+    <img id="auto-overview" class="frame-img hidden" alt="The last frame of the video with every box the Mac placed">
+  </div>
+  <div id="auto-cassettes" class="stack"></div>
+  <div class="stack">
+    <button id="auto-ok" class="hidden">OK: the boxes sit on the lines</button>
+    <button id="auto-hand" class="hidden">Draw the boxes by hand</button>
+    <button id="auto-start-hand" class="hidden">Set the start time by hand</button>
+    <button id="auto-override" class="secondary hidden">Boxes wrong? Draw by hand</button>
+    <button class="secondary" id="auto-back">Back</button>
+  </div>
+</section>
+
+<section id="screen-regions" class="screen hidden">
+  <div id="region-status" class="card note hidden" role="status"></div>
+  <div class="card stack">
+    <div class="seg" id="cassette-tabs">
+      <button data-pos="A">Cassette A</button><button data-pos="B">Cassette B (optional)</button>
+    </div>
+    <div class="toolbar" id="region-tools">
+      <button data-tool="zoom">Zoom</button><button data-tool="test">Test</button><button data-tool="control">Control</button><button data-tool="background">Backgr.</button><button data-tool="grey">Grey</button>
+    </div>
+    <p class="small" id="region-hint"></p>
+    <div class="viewer"><canvas id="region-canvas" aria-label="First video frame with the measurement regions"></canvas></div>
+    <div class="small" id="frame-info"></div>
+    <div class="row"><button class="secondary" id="view-whole">Whole frame</button><button class="secondary" id="region-clear">Clear this cassette</button></div>
+    <div id="region-toast" class="card note hidden" role="status"></div>
+    <div id="region-problems" class="card note bad hidden"></div>
+    <ul id="region-list" class="checks"></ul>
+    <details id="nudge">
+      <summary class="small">Fine adjust: <span id="nudge-target"></span></summary>
+      <div class="nudge-grid">
+        <button class="secondary" data-n="0,-1,0,0">Up</button><button class="secondary" data-n="-1,0,0,0">Left</button>
+        <button class="secondary" data-n="1,0,0,0">Right</button><button class="secondary" data-n="0,1,0,0">Down</button>
+        <button class="secondary" data-n="0,0,-1,0">Narrower</button><button class="secondary" data-n="0,0,1,0">Wider</button>
+        <button class="secondary" data-n="0,0,0,-1">Shorter</button><button class="secondary" data-n="0,0,0,1">Taller</button>
+      </div>
+      <label>Step<select id="nudge-step"><option value="1">1 pixel</option><option value="5">5 pixels</option><option value="20">20 pixels</option></select></label>
+    </details>
+    <p class="small">Same four regions as the desktop page: test line, control (or reference) zone, clear membrane
+      background, and the grey reference patch. Boxes of one cassette must not overlap; both cassettes may share
+      the grey patch.</p>
+  </div>
+  <div class="card stack">
+    <h2>Template for this stand</h2>
+    <p class="small hidden" id="template-none">No saved templates yet. After marking the regions once, save them here.</p>
+    <div class="stack hidden" id="template-use-row">
+      <select id="template-select" aria-label="Saved template"></select>
+      <button class="secondary" id="template-use">Use saved template</button>
+    </div>
+    <details>
+      <summary class="small">Save these regions as a template</summary>
+      <label>Device<input id="template-device" autocomplete="off"></label>
+      <label>Stand<input id="template-stand" autocomplete="off"></label>
+      <button class="secondary" id="template-save">Save as template</button>
+      <p class="small">Stored on the Mac as fractions of the frame, one per device + stand. Using it draws the
+        boxes on this frame so you can check them before going on.</p>
+    </details>
+  </div>
+  <div class="stack">
+    <button id="regions-next">Next: application time</button>
+    <button class="secondary" id="regions-back">Back</button>
+  </div>
+</section>
+
+<section id="screen-apptime" class="screen hidden">
+  <div class="card stack">
+    <h2>When was the liquid applied?</h2>
+    <div class="seg" id="apptime-tabs"><button data-pos="A">Cassette A</button><button data-pos="B">Cassette B</button></div>
+    <p class="small">Find the first frame where the liquid touches the sample well. Drag on the picture to zoom,
+      tap a nearby frame to jump to it.</p>
+    <div class="viewer"><canvas id="apptime-canvas" aria-label="Video frame"></canvas></div>
+    <div class="timebig" id="apptime-now" role="status"></div>
+    <input type="range" id="apptime-slider" min="0" max="60" step="0.1" value="0" aria-label="Time in the video">
+    <div class="row steps" id="apptime-steps">
+      <button class="secondary" data-dt="-1">−1 s</button><button class="secondary" data-dt="-0.1">−0.1 s</button>
+      <button class="secondary" data-dt="0.1">+0.1 s</button><button class="secondary" data-dt="1">+1 s</button>
+    </div>
+    <div class="strip" id="apptime-strip"></div>
+    <div class="row"><button class="secondary" id="apptime-whole">Whole frame</button><button class="secondary" id="apptime-cassette">Cassette close-up</button></div>
+    <button id="apptime-set">Set as application time</button>
+    <ul class="checks" id="apptime-list"></ul>
+  </div>
+  <div class="stack">
+    <button id="apptime-next">Next: run details</button>
+    <button class="secondary" id="apptime-back">Back to regions</button>
+  </div>
+</section>
+
+<section id="screen-details" class="screen hidden">
+  <div class="card stack">
+    <h2>Run details</h2>
+    <label>Protocol<select id="preset"></select></label>
+    <p class="small" id="preset-text"></p>
+    <details>
+      <summary class="small">Analysis settings</summary>
+      <div class="grid2">
+        <label>Endpoint · s<input id="set-endpoint_s" type="number" inputmode="decimal" step="any"></label>
+        <label>Early window · s<input id="set-early_window_s" type="number" inputmode="decimal" step="any"></label>
+        <label>Frames per second<input id="set-sample_hz" type="number" inputmode="decimal" step="any"></label>
+        <label>Max grey drift · DN<input id="set-max_grey_drift_dn" type="number" inputmode="decimal" step="any"></label>
+        <label class="wide">Control threshold · DN, optional<input id="set-control_min_contrast_dn" type="number" inputmode="decimal" step="any" placeholder="Blank until calibrated"></label>
+      </div>
+      <p class="small">Times are seconds after the liquid application you marked. The analysis code is the same as on the desktop page.</p>
+    </details>
+    <div id="details-coverage" class="card note hidden"></div>
+  </div>
+  <div class="card stack" id="details-A">
+    <h2>Cassette A</h2>
+    <label>Run code (cassette code)<input id="meta-A-run_id" autocomplete="off" autocapitalize="characters" placeholder="KF-001"></label>
+    <label>Prepared sample code<input id="meta-A-sample_code" autocomplete="off" placeholder="Coded sample"></label>
+    <div class="small" id="details-A-time"></div>
+  </div>
+  <div class="card stack hidden" id="details-B">
+    <h2>Cassette B</h2>
+    <label>Run code (cassette code)<input id="meta-B-run_id" autocomplete="off" autocapitalize="characters" placeholder="KF-002"></label>
+    <label>Prepared sample code<input id="meta-B-sample_code" autocomplete="off" placeholder="Coded sample"></label>
+    <div class="small" id="details-B-time"></div>
+  </div>
+  <div class="card stack">
+    <h2>Both cassettes</h2>
+    <label>Assay / product<input id="meta-assay" autocomplete="off" placeholder="Exact kit brand, marker and format"></label>
+    <label>Platform<select id="meta-platform"><option value="lateral_flow_antigen">Antigen lateral flow</option><option value="paper_microfluidic_chemical">Chemical paper assay</option></select></label>
+    <label>Kit lot<input id="meta-lot" autocomplete="off" placeholder="From packet"></label>
+    <label>NS1 lot (optional)<input id="meta-ns1_lot" autocomplete="off"></label>
+    <label>Session (optional)<input id="meta-session" autocomplete="off"></label>
+    <label>Recording date<input id="meta-date" type="date"></label>
+    <div class="grid2">
+      <label>Temperature · °C<input id="meta-temperature_c" type="number" inputmode="decimal" step="0.1" placeholder="Only if measured"></label>
+      <label>Humidity · %<input id="meta-relative_humidity_pct" type="number" inputmode="decimal" min="0" max="100" placeholder="Only if measured"></label>
+    </div>
+    <label>Notes<input id="meta-notes" autocomplete="off" placeholder="Handling deviations, reference identity"></label>
+  </div>
+  <div id="details-error" class="card note bad hidden"></div>
+  <div class="stack">
+    <button id="details-run">Analyse on the Mac</button>
+    <button class="secondary" id="details-back">Back</button>
+  </div>
+</section>
+
+<section id="screen-analysing" class="screen hidden">
+  <div class="card stack">
+    <h2>Analysing on the Mac</h2>
+    <ul class="checks" id="analysis-list"></ul>
+    <progress></progress>
+    <p class="small" id="analysis-text" role="status"></p>
+  </div>
+</section>
+
+<section id="screen-result" class="screen hidden">
+  <div class="seg" id="result-tabs"></div>
+  <div id="result-failed" class="card note bad hidden"></div>
+  <div id="result-body" class="stack">
+    <div class="card stack">
+      <h2 id="result-title"></h2>
+      <div class="status-chip" id="result-status"></div>
+      <div class="metrics">
+        <div class="metric"><span>Early persistence estimate</span><strong id="r-early"></strong><small id="r-early-cap"></small></div>
+        <div class="metric"><span>Measured endpoint</span><strong id="r-endpoint"></strong><small id="r-endpoint-cap"></small></div>
+        <div class="metric"><span>Absolute comparison error</span><strong id="r-error"></strong><small>Optical contrast · camera units (DN)</small></div>
+      </div>
+    </div>
+    <div class="card stack">
+      <h2>Optical development</h2>
+      <div class="small">Grey-normalized contrast · DN</div>
+      <div><canvas id="r-chart" role="img" aria-label="Measured test and control contrast over time"></canvas></div>
+      <div class="legend"><span style="--c:#c2185b">Measured test</span><span style="--c:#1565c0" class="dotted">Measured control / reference</span><span style="--c:#6b6b6b" class="dashed">Early persistence estimate</span><span style="--c:#696969" class="tick">Screened-out times</span></div>
+      <p class="small" id="r-chart-note"></p>
+    </div>
+    <div class="card stack">
+      <h2 id="r-quality-title">Recording checks</h2>
+      <p id="r-quality" class="small"></p>
+      <ul id="r-warnings" class="warnings"></ul>
+      <details><summary class="small">Limitations (from the analysis)</summary><ul id="r-limits" class="small"></ul></details>
+    </div>
+    <div class="card stack">
+      <h2>Analysis settings</h2>
+      <ul class="checks" id="r-settings"></ul>
+    </div>
+    <div class="row"><a class="button" id="r-zip" download>Download ZIP</a><button class="secondary" id="r-replay">Replay</button></div>
+  </div>
+  <div class="card stack">
+    <h2>Recording details</h2>
+    <div id="r-recompressed" class="card note warn hidden"></div>
+    <ul class="checks" id="r-recording"></ul>
+  </div>
+  <div class="card note warn"><b>Research prototype. Not a diagnostic test.</b> Forecasting models are validated only on simulated data.</div>
+  <div class="stack">
+    <button class="secondary" id="r-new">Analyse this video again</button>
+    <button class="secondary" id="r-home">Back to start</button>
+  </div>
+</section>
+
+<section id="screen-replay" class="screen hidden">
+  <div class="card stack">
+    <h2 id="replay-title">Replay</h2>
+    <div class="small" id="replay-status" role="status"></div>
+    <div class="replay-grid">
+      <div class="replay-frame-box" id="replay-frame-box"><canvas id="replay-frame" aria-label="Video frame at the replay time"></canvas></div>
+      <div>
+        <div class="timebig" id="replay-time"></div>
+        <div><canvas id="replay-chart" role="img" aria-label="Saved contrast curve up to the replay time"></canvas></div>
+        <div class="legend"><span style="--c:#c2185b">Test</span><span style="--c:#1565c0" class="dotted">Control / reference</span><span style="--c:#6b6b6b" class="dashed">Early estimate</span></div>
+      </div>
+    </div>
+    <input type="range" id="replay-slider" min="0" max="1" step="0.5" value="0" aria-label="Replay time">
+    <div class="row">
+      <button id="replay-play">Play</button>
+      <label class="inline">Speed<select id="replay-speed"><option value="10">10×</option><option value="30" selected>30×</option><option value="60">60×</option><option value="120">120×</option></select></label>
+    </div>
+    <p class="small">Saved outputs only: the curve from trace.csv and frames from the original video. Nothing is analysed again.</p>
+  </div>
+  <button class="secondary" id="replay-back">Back to start</button>
+</section>
+
+</main>
+<footer class="disclaimer">Research prototype. Not a diagnostic test. Forecasting models are validated only on simulated data.</footer>
+<script src="/static/sha256.js__TOKEN_QUERY__"></script>
+<script src="/static/mobile.js__TOKEN_QUERY__"></script>
+<script src="/static/regions.js__TOKEN_QUERY__"></script>
+<script src="/static/auto.js__TOKEN_QUERY__"></script>
+<script src="/static/result.js__TOKEN_QUERY__"></script>
+<script src="/static/replay.js__TOKEN_QUERY__"></script>
+</body>
+</html>
