@@ -341,3 +341,23 @@ committed.
   not useful: 26 retest flags, and it is no better than the straight-line
   baseline. The main rule (11 cassettes) is too small to calibrate intervals.
   Details in `MODEL_V2_RESULTS.md`.
+
+**21 Nov: app button, labels, October blanks, sensitivity, NS1 constants, poster figures**
+
+- Branch `app-auto`: a "Boxes wrong? Draw by hand" button on the automatic
+  boxes screen opens the hand-drawing screen (team decision).
+- Positive control relabelled "Oscar NS1 positive control" in the logbook
+  rules, `samples_to_fill.csv` (old copy kept), results, report and figures.
+- October blanks recomputed from saved traces (`src/auto_october.py`): 19
+  cassettes, 7 with a 15-min value; the others are short clips. Blank limits
+  for November, October and pooled; the report's lowest-level-above-limit and
+  early detection now use the pooled limit (4.12 DN at 15 min, all frames).
+- Sensitivity without run 9 (KF 56–58, tips reused): Spearman and model v2,
+  labelled as chosen after seeing the data; nothing excluded.
+- Model v2 contained no hCG constant, but its k start and bounds had been
+  reasoned from on/off rates equal to `priors.py`'s hCG values. Replaced by
+  Lebani 2017 NS1 ranges with 38 kDa; the old and new runs are side by side in
+  `MODEL_V2_RESULTS.md` (6-min MAE 3.31 → 3.30 DN; 4-min 6.26 → 6.59).
+- `scripts/fill_eye_reads.py` is ready for the blinded eye reads (not yet
+  given). `scripts/poster_figures.py` draws 300-dpi poster figures in the
+  team's palette.

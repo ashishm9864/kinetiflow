@@ -14,12 +14,17 @@ c is the plateau (DN), A the amplitude (it absorbs the arrival time at the test 
 observed binding rate. The 15-min forecast is y(900 s). The three parameters are fitted by
 penalised least squares: the data after clearing up to the cut-off, plus a prior on log k.
 
-Starting value and plausible range of k (NS1, 38 kDa from the antigen certificate). Generic
-antibody-protein on-rates of 1e5-1e6 1/(M s) and an off-rate near 1e-4 1/s give k from about 1e-4
-1/s (low ng/mL) to above 1e-2 1/s (high ng/mL); capture on a strip is also limited by transport.
-K_START = 2e-3 1/s (time constant about 8 min) and bounds 5e-5 to 5e-2 1/s. These are placeholders
-until the team pastes the Lebani et al. 2017 SPR values (inventory, docs/HCG_INVENTORY_2026-11-21.md);
-the prior actually used for a forecast is learned from the training videos only.
+Starting value and plausible range of k (NS1 only; nothing from the hCG model or src/priors.py).
+k = k_on * C_f + k_off, with the Lebani et al. 2017 SPR ranges for 8 anti-NS1 antibody-serotype
+pairs (k_on 7.5e3 to 1.1e5 1/(M s), k_off 6.2e-5 to 2.1e-3 1/s) and C_f from the pilot's nominal
+levels, 1 to 1,000,000 ng/mL, at 38 kDa (the monomer mass on the antigen certificate; oligomer state
+unknown). Bounds: slowest pair at 1 ng/mL to fastest pair at 1,000,000 ng/mL, about 6.2e-5 to 2.9
+1/s. Start: geometric-mean k_on and k_off at the geometric middle level (1,000 ng/mL), about
+1.1e-3 1/s. These replaced placeholders set on 21 Nov (start 2e-3, bounds 5e-5 to 5e-2 1/s), whose
+"generic" on- and off-rates (1e5-1e6 1/(M s), 1e-4 1/s) were the hCG values of src/priors.py; both
+sets are kept so the cross-validation can be shown side by side (use_constants()). Capture on a
+strip is also limited by transport, so the observed k can be slower than k_on * C_f + k_off; the
+prior actually used for a forecast is learned from the training videos only.
 
 Not a diagnostic. Not used by any pilot analysis.
 """
@@ -31,9 +36,43 @@ import math
 import numpy as np
 from scipy.optimize import least_squares
 
-MW_NS1_G_PER_MOL = 38_000.0       # antigen certificate (monomer or oligomer still to confirm)
-K_START = 2e-3                     # 1/s
-K_BOUNDS = (5e-5, 5e-2)            # 1/s
+MW_NS1_G_PER_MOL = 38_000.0       # monomer mass on the antigen certificate (oligomer state unknown)
+LEBANI_K_ON = (7.5e3, 1.1e5)       # 1/(M s), SPR, 8 anti-NS1 antibody-serotype pairs (Lebani et al. 2017)
+LEBANI_K_OFF = (6.2e-5, 2.1e-3)    # 1/s, same pairs
+PILOT_NG_PER_ML = (1.0, 1e6)       # lowest and highest nominal NS1 level in the pilot
+
+
+def molar(ng_per_ml: float) -> float:
+    """ng/mL of NS1 monomer to mol/L (1 ng/mL = 1e-6 g/L)."""
+    return ng_per_ml * 1e-6 / MW_NS1_G_PER_MOL
+
+
+def _gmean(a: float, b: float) -> float:
+    return math.sqrt(a * b)
+
+
+CONSTANTS = {
+    # NS1 values (team, 21 Nov 2026): used from now on
+    "ns1_lebani": {
+        "k_start": _gmean(*LEBANI_K_ON) * molar(_gmean(*PILOT_NG_PER_ML)) + _gmean(*LEBANI_K_OFF),
+        "k_bounds": (LEBANI_K_OFF[0] + LEBANI_K_ON[0] * molar(PILOT_NG_PER_ML[0]),
+                     LEBANI_K_OFF[1] + LEBANI_K_ON[1] * molar(PILOT_NG_PER_ML[1]))},
+    # placeholders of the first cross-validation (21 Nov); their on/off rates were priors.py's hCG values
+    "placeholder_hcg_rates": {"k_start": 2e-3, "k_bounds": (5e-5, 5e-2)},
+}
+ACTIVE_CONSTANTS = "ns1_lebani"
+K_START = CONSTANTS[ACTIVE_CONSTANTS]["k_start"]       # 1/s, about 1.1e-3
+K_BOUNDS = CONSTANTS[ACTIVE_CONSTANTS]["k_bounds"]     # 1/s, about 6.2e-5 to 2.9
+
+
+def use_constants(name: str) -> None:
+    """Switch the starting value and bounds of k (for side-by-side cross-validation only)."""
+    global ACTIVE_CONSTANTS, K_START, K_BOUNDS
+    ACTIVE_CONSTANTS = name
+    K_START = CONSTANTS[name]["k_start"]
+    K_BOUNDS = CONSTANTS[name]["k_bounds"]
+
+
 HORIZON_S = 900.0                  # 15 min after the start
 MIN_FIT_FRAMES = 15
 MIN_AMPLITUDE_FOR_PRIOR_DN = 3.0   # flat traces (blanks) say nothing about k
@@ -71,8 +110,9 @@ def noise_sd(y: np.ndarray) -> float:
     return max(1.4826 * float(np.median(np.abs(d - np.median(d)))) / math.sqrt(2.0), 0.3)
 
 
-def fit(t: np.ndarray, y: np.ndarray, prior: tuple[float, float] | None = None, k0: float = K_START) -> Fit:
+def fit(t: np.ndarray, y: np.ndarray, prior: tuple[float, float] | None = None, k0: float | None = None) -> Fit:
     """Fit y = c - A exp(-k t). prior = (mean, sd) of log k, or None (bounds only)."""
+    k0 = K_START if k0 is None else k0
     t = np.asarray(t, float)
     y = np.asarray(y, float)
     keep = np.isfinite(t) & np.isfinite(y)

@@ -6,7 +6,10 @@ Writes calibration_report.md and PNG figures in figures/ next to it. Every numbe
 both grey rules: the main rule (frames that pass analyze_recording's 3 DN grey-reference
 screening) and the all-frames secondary check (screening ignored, still grey-normalised).
 Nothing here changes a value in results.csv; 20-min values and early detection are computed from
-each cassette's trace.csv the same way as the reported time points.
+each cassette's trace.csv the same way as the reported time points. The October 2026 buffer blanks
+(src/auto_october.py, saved traces only) join the November PBS + 1% BSA blanks in a pooled limit of
+blank, which is the limit used for "lowest concentration above the blank", early detection and the
+reader-vs-eye comparison.
 """
 from __future__ import annotations
 
@@ -26,6 +29,9 @@ Z_LOB = 1.645
 LOGBOOK = {lb.GROUP_PBS: 7, lb.GROUP_BSA: 10, lb.GROUP_PC: 13, lb.GROUP_NS1: 35}
 ROUND2_LEVELS = [1, 50, 100, 200, 300, 500, 1e3, 2e3, 1e4, 5e4, 1e5, 2e5, 3e5, 5e5, 1e6]   # team's list, 21 Nov
 PERSIST_S = 10.0
+RUN9 = ("KF 56", "KF 57", "KF 58")        # sensitivity check only (chosen after seeing the data), never an exclusion
+LOST = {lb.GROUP_BSA: ["KF 10", "KF 11", "KF 12", "KF 13"], lb.GROUP_PC: ["KF 27", "KF 28"]}   # team, 21 Nov
+LOB_TPS = (4, 6, 7, 10, 15, 20)
 PERSIST_MIN_FRAMES = 8
 PHONE_LABEL = {"Apple": "iPhone 15 / New CAD", "OnePlus": "OnePlus Nord CE4 / Old CAD"}
 # reference palette (validated: first three categorical slots, light surface)
@@ -167,7 +173,7 @@ def _fig(w=7.0, h=4.2):
     return plt, fig, ax
 
 
-def fig_dose(d: pd.DataFrame, m: int, lob: float, path: Path) -> None:
+def fig_dose(d: pd.DataFrame, m: int, lob: float, path: Path, lob_label: str = "PBS + BSA, all frames") -> None:
     plt, fig, ax = _fig()
     ns1 = d[d.used & d.group.eq(lb.GROUP_NS1)]
     bsa = d[d.used & d.group.eq(lb.GROUP_BSA)]
@@ -181,7 +187,7 @@ def fig_dose(d: pd.DataFrame, m: int, lob: float, path: Path) -> None:
             ax.scatter(x, mn, s=46, color=colour, edgecolors=SURFACE, linewidths=1.0, marker=mk, zorder=4)
     if np.isfinite(lob):
         ax.axhline(lob, color=INK2, linewidth=1.2, linestyle=(0, (4, 3)), zorder=2)
-        ax.text(0.22, lob, f"LoB {lob:.1f} DN (PBS + BSA, all frames)", color=INK2, fontsize=8, va="bottom")
+        ax.text(0.22, lob, f"LoB {lob:.1f} DN ({lob_label})", color=INK2, fontsize=8, va="bottom")
     ax.set_xscale("log")
     ticks = [blank_x, 1, 10, 100, 1e3, 1e4, 1e5, 1e6]
     ax.set_xticks(ticks)
@@ -243,8 +249,8 @@ def fig_pc(d: pd.DataFrame, path: Path) -> None:
     ax.set_xscale("log", base=2)
     ax.set_xticks([2, 4, 8, 16, 32, 64])
     ax.set_xticklabels(["1 in 2", "1 in 4", "1 in 8", "1 in 16", "1 in 32", "1 in 64"])
-    _style(ax, "positive control dilution (relative units, log scale)", "test-line contrast (DN)")
-    ax.set_title("Kit positive control: test-line contrast vs dilution", color=INK, fontsize=11, loc="left")
+    _style(ax, "Oscar NS1 positive control dilution (relative units, log scale)", "test-line contrast (DN)")
+    ax.set_title("Oscar NS1 positive control: test-line contrast vs dilution", color=INK, fontsize=11, loc="left")
     from matplotlib.lines import Line2D
     handles = [Line2D([], [], marker="o", color=c, linestyle="", markersize=7, label=p) for p, c in PHONE_COLOUR.items()]
     handles += [Line2D([], [], marker="^", color=INK2, linestyle="", markersize=7, label="triangle: 10 min"),
@@ -257,7 +263,8 @@ def fig_pc(d: pd.DataFrame, path: Path) -> None:
     plt.close(fig)
 
 
-def fig_traces(d: pd.DataFrame, picks: list[tuple[str, str]], lob: float, path: Path) -> None:
+def fig_traces(d: pd.DataFrame, picks: list[tuple[str, str]], lob: float, path: Path,
+               lob_label: str = "PBS + BSA, 15 min, all frames") -> None:
     plt, fig, ax = _fig(7.4, 4.4)
     colours = [BLUE, ORANGE, AQUA]
     ends = []
@@ -289,7 +296,7 @@ def fig_traces(d: pd.DataFrame, picks: list[tuple[str, str]], lob: float, path: 
         ax.text(23.0, yv, label, color=INK2, fontsize=8, va="center")
     if np.isfinite(lob):
         ax.axhline(lob, color=INK2, linewidth=1.0, linestyle=(0, (4, 3)), xmax=0.83)
-        ax.text(6, lob + 2.5, f"LoB {lob:.1f} DN (PBS + BSA, 15 min, all frames)", color=INK2, fontsize=8)
+        ax.text(6, lob + 2.5, f"LoB {lob:.1f} DN ({lob_label})", color=INK2, fontsize=8)
     ax.set_xlim(-0.5, 28.5)
     _style(ax, "minutes after start", "test-line contrast (DN), 5-s mean, all frames")
     ax.set_title("Example traces (dotted: background cleared; dots: main-rule time points)", color=INK,
@@ -327,7 +334,102 @@ EXPOSURE_NOTE = (
     "all-frames values show what screening removes.")
 
 
-def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str | None = EXPOSURE_NOTE) -> None:
+def blank_values(d: pd.DataFrame, october: list[dict] | None) -> dict:
+    """{(series, rule, minute): [values]} for the PBS + 1% BSA blanks; series 'Nov', 'Oct', 'pooled'."""
+    out = {}
+    bsa = d[d.used & d.group.eq(lb.GROUP_BSA)]
+    oc = pd.DataFrame(october or [])
+    for rule in ("main", "all"):
+        for m in LOB_TPS:
+            if m in TPS:
+                nov = list(bsa[col(rule, m)].to_numpy(float))
+            else:
+                nov = [value_at(s, m, rule) for _, s in bsa.iterrows()]
+            key = f"test_{m}min_dn" + ("_all_frames" if rule == "all" else "")
+            octv = list(pd.to_numeric(oc[key], errors="coerce").to_numpy(float)) if len(oc) else []
+            out[("Nov", rule, m)] = nov
+            out[("Oct", rule, m)] = octv
+            out[("pooled", rule, m)] = nov + octv
+    return out
+
+
+def eye_call(v) -> str:
+    """'line', 'no line' or '' from a filled eye_15min / eye_20min cell."""
+    e = str(v or "").strip().lower()
+    if e in ("no line", "none", "no", "negative", "-"):
+        return "no line"
+    if e in ("line", "faint", "visible", "yes", "positive", "+"):
+        return "line"
+    return ""
+
+
+def reader_vs_eye(d: pd.DataFrame, lob_p: dict) -> pd.DataFrame:
+    """Usable NS1 cassettes with an eye read: reader value and call at 15 and 20 min, both rules."""
+    ns1 = d[d.used & d.group.eq(lb.GROUP_NS1)]
+    out = []
+    for _, s in ns1.iterrows():
+        r = {"strip": s.strip, "value": s.value, "eye_15": eye_call(s.get("eye_15min")),
+             "eye_20": eye_call(s.get("eye_20min"))}
+        if not (r["eye_15"] or r["eye_20"]):
+            continue
+        for rule in ("main", "all"):
+            for m in (15, 20):
+                v = s[col(rule, m)] if m in TPS else value_at(s, m, rule)
+                lob = lob_p.get((rule, m), math.nan)
+                r[f"dn_{rule}_{m}"] = v if np.isfinite(v) else math.nan
+                r[f"call_{rule}_{m}"] = ("–" if not (np.isfinite(v) and np.isfinite(lob))
+                                         else ("line" if v > lob else "no line"))
+        out.append(r)
+    return pd.DataFrame(out)
+
+
+def _p(p: float) -> str:
+    return "p –" if not np.isfinite(p) else ("p < 0.001" if p < 0.001 else f"p = {p:.3f}")
+
+
+def _cv(folder: Path) -> dict | None:
+    import json
+    p = folder / "cv_summary.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def model_v2_section(base: Path) -> list[str]:
+    """Short summary of the leave-one-video-out test (full write-up: MODEL_V2_RESULTS.md)."""
+    runs = [("NS1 constants (current)", _cv(base / "ns1_lebani")),
+            ("placeholder constants (first run, 21 Nov)", _cv(base)),
+            ("NS1 constants, without run 9 (sensitivity)", _cv(base / "ns1_lebani_without_run9"))]
+    if runs[0][1] is None:
+        return []
+    L = ["## 12. Model v2: 15-min forecast from the first 4 or 6 minutes", "",
+         "Leave-one-video-out test against the early-prefix persistence baseline (all frames; full write-up in "
+         "`MODEL_V2_RESULTS.md`, a copy is next to this report). Mean absolute error of the 15-min forecast "
+         "(DN), coverage of the 90% interval, and the number of retest flags. Exploratory, not a diagnostic.", ""]
+    rows = []
+    for name, s in runs:
+        if s is None:
+            continue
+        for cut in ("360s", "240s"):
+            x = s.get(f"all_{cut}")
+            if not x:
+                continue
+            rows.append([name, f"{int(cut[:-1]) // 60} min", f"{x['cassettes']} / {x['videos']}",
+                         f"{x['v2']['n_forecast']}", f1(x["v2"]["mae"]), f"{x['v2']['coverage']:.0%}", x["v2"]["retest"],
+                         f1(x["baseline"]["mae"]), f"{x['baseline']['coverage']:.0%}", x["baseline"]["retest"],
+                         f"{x['paired']['v2_better']}/{x['paired']['n']}, " + _p(x['paired'].get('wilcoxon_p', math.nan))])
+    L += _md_table(["run", "cut-off", "cassettes / videos", "v2 forecasts", "v2 MAE", "v2 coverage", "v2 retests",
+                    "baseline MAE", "baseline coverage", "baseline retests", "v2 closer (paired)"], rows)
+    L += ["", "The NS1 constants (Lebani 2017 rate ranges, 38 kDa monomer) replaced placeholder bounds for the "
+          "binding rate whose on/off rates were the hCG values of `src/priors.py`. The October blanks are not "
+          "part of this test. Without run 9 is a sensitivity check chosen after seeing the data, not an exclusion.",
+          ""]
+    if (base.parent / "poster_figures").is_dir():
+        L += ["Poster figures (300 dpi, from the same numbers): `poster_figures/` next to this report, drawn by "
+              "`scripts/poster_figures.py`. The reader-vs-eye figure is drawn only once the eye reads are filled.", ""]
+    return L
+
+
+def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str | None = EXPOSURE_NOTE,
+                 october: list[dict] | None = None, october_dropped: list[str] | None = None) -> None:
     from scipy import stats as st
     from scipy.optimize import curve_fit
     d = frame(rows)
@@ -352,9 +454,11 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
         u = s[s.used]
         any_main = u[[col("main", m) for m in TPS]].notna().any(axis=1).sum()
         any_all = u[[col("all", m) for m in TPS]].notna().any(axis=1).sum()
-        rows_c.append([g, LOGBOOK[g], len(s), int(s.status.eq("discarded").sum()), len(u), int(any_main), int(any_all),
+        lost = LOST.get(g, [])
+        rows_c.append([g, LOGBOOK[g], f"{len(lost)} ({', '.join(lost)})" if lost else 0, len(s),
+                       int(s.status.eq("discarded").sum()), len(u), int(any_main), int(any_all),
                        int(u[col("main", 15)].notna().sum()), int(u[col("all", 15)].notna().sum())])
-    L += _md_table(["group", "logbook", "cassettes found", "discarded", "usable", "≥1 value (main)",
+    L += _md_table(["group", "logbook", "recording lost", "cassettes found", "discarded", "usable", "≥1 value (main)",
                     "≥1 value (all frames)", "15 min (main)", "15 min (all frames)"], rows_c)
     nostrip = d[~d.index.isin(named.index)]
     L += ["", f"Plus {len(nostrip)} cassette(s) in videos with no strip number (`YYY NOT OF USE`, `wasted`), "
@@ -362,8 +466,16 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
           "time point (reasons in 1b).", ""]
     found = set(d.strip_n.dropna().astype(int))
     missing = [n for n in range(1, 66) if n not in found]
+    lost_all = {int(s.split()[1]) for v in LOST.values() for s in v}
     L += [f"Strip numbers 1–65 with no analysed cassette: {', '.join(f'KF {n:02d}' for n in missing) or 'none'}. "
-          "KF 64 is named in `KF 63, 64 2K, 10K.MOV`, but only one cassette was detected in that video.", ""]
+          f"Recording lost (team, 21 Nov): {', '.join(f'KF {n:02d}' for n in sorted(lost_all))}. "
+          "KF 64 is named in `KF 63, 64 2K, 10K.MOV`, but only one cassette was detected in that video. "
+          "KF 56 is 1,000,000 ng/mL (1000K), confirmed by the team on 21 Nov.", ""]
+    if october:
+        oc = pd.DataFrame(october)
+        L += [f"Plus the **October 2026 buffer blanks** (series \"Oct 2026\", section 2): {len(oc)} cassettes from "
+              f"saved traces (videos deleted 18 Nov), {int(pd.to_numeric(oc.test_15min_dn_all_frames, errors='coerce').notna().sum())} "
+              "with a 15-min value. They count only in the blank limit.", ""]
     L += ["### 1a. Excluded cassettes and why", ""]
     ex = d[~d.used]
     L += _md_table(["strip", "file", "slot", "group", "reason"],
@@ -413,10 +525,59 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
                         + [f"{f1(s[col('main', m)], 2)} / {f1(s[col('all', m)], 2)}" for m in TPS]
                         for _, s in sub.iterrows()])
         L += [""]
-    _figure(L, fig_blanks, d, figdir / "blank_spread.png", alt="Blank spread", name="blank_spread.png")
-    lob15 = lob_tab.get((lb.GROUP_BSA, "all", 15), math.nan)
-    lob_main = {m: lob_tab.get((lb.GROUP_BSA, "main", m), math.nan) for m in TPS}
-    lob_all = {m: lob_tab.get((lb.GROUP_BSA, "all", m), math.nan) for m in TPS}
+    _figure(L, fig_blanks, d, figdir / "blank_spread.png", alt="Blank spread (November)", name="blank_spread.png")
+
+    # ---- October blanks and the pooled limit
+    oc = pd.DataFrame(october or [])
+    if len(oc):
+        L += ["### October 2026 buffer blanks (series \"Oct 2026\", from saved traces)", "",
+              "The October videos were deleted on 18 Nov 2026; their `trace.csv` and `summary.json` were kept "
+              "(`data/pilot_recordings/*/analysis/`). Times are counted from the application time of the 19 Nov "
+              "corrections (`data/_recheck_apptime/`), and each value is computed exactly as for the November "
+              "cassettes (clearing from the background region, ±5 s means after clearing, main rule and all "
+              "frames; `src/auto_october.py`). The one difference: with no video, the movement check cannot be "
+              "run. One value per cassette: "
+              + ("; ".join(october_dropped or []) or "no duplicates") + ". They are treated as PBS + 1% BSA "
+              "(the team's description); the saved metadata has no sample code.", ""]
+        L += _md_table(["cassette", "same video as", "recording after application (s)", "cleared (min)"]
+                       + [f"{m} min" for m in LOB_TPS],
+                       [[r.strip, r.same_video_as or "–", f1(r.last_s_after_application, 0),
+                         f1(r.clearing_s / 60.0) if np.isfinite(r.clearing_s) else "–"]
+                        + [f"{f1(getattr(r, f'test_{m}min_dn'), 2)} / {f1(getattr(r, f'test_{m}min_dn_all_frames'), 2)}"
+                           for m in LOB_TPS] for r in oc.itertuples()])
+        short = oc[pd.to_numeric(oc.test_15min_dn_all_frames, errors="coerce").isna()]
+        L += ["", "DN, main / all frames. Clips that cannot give a 15-min value (recording too short): "
+              + "; ".join(f"{r.strip} ({f1(r.last_s_after_application, 0)} s after application)"
+                          for r in short.itertuples()) + ". "
+              + "No 20-min value: " + ", ".join(oc[pd.to_numeric(oc.test_20min_dn_all_frames, errors="coerce").isna()
+                                                 & pd.to_numeric(oc.test_15min_dn_all_frames, errors="coerce").notna()]
+                                              .strip) + " (recording ends before 20:05)." , ""]
+    bv = blank_values(d, october)
+    lob_p = {(rule, m): stats(bv[("pooled", rule, m)])[3] for rule in ("main", "all") for m in LOB_TPS}
+    L += ["### Limit of blank: November, October and pooled (PBS + 1% BSA)", "",
+          "LoB = mean + 1.645 × SD (N ≥ 3). The **pooled** limit (November + October) is the one used from here "
+          "on: lowest concentration above the blank (3e), early detection (6) and reader vs eye (7).", ""]
+    lt = []
+    for m in LOB_TPS:
+        for rule in ("main", "all"):
+            cells = [f"{m} min", RULES[rule][2].split(" (")[0]]
+            for series in ("Nov", "Oct", "pooled"):
+                n, mean, sd, lob = stats(bv[(series, rule, m)])
+                cells += [n, f"{f1(mean, 2)} ± {f1(sd, 2)}", f1(lob, 2)]
+            lt.append(cells)
+    L += _md_table(["time", "rule", "N Nov", "Nov mean ± SD", "LoB Nov", "N Oct", "Oct mean ± SD", "LoB Oct",
+                    "N pooled", "pooled mean ± SD", "LoB pooled"], lt)
+    if len(oc) and (oc.run == "KF-007").any():
+        no7 = [v for v, s in zip(bv[("pooled", "all", 15)], [None] * len(bv[("Nov", "all", 15)]) + list(oc.run))
+               if s != "KF-007"]
+        L += ["", f"Oct KF-007's test region reads {f1(float(oc.loc[oc.run.eq('KF-007'), 'test_15min_dn_all_frames'].iloc[0]), 1)} DN "
+              "at 15 min (lighter than the membrane background; noted in the 19 Nov corrections). It is kept, as "
+              f"the team decided for the paper. Without it the pooled 15-min LoB (all frames) would be "
+              f"{f1(stats(no7)[3], 2)} DN (sensitivity number only)."]
+    L += [""]
+    lob15 = lob_p[("all", 15)]
+    lob_main = {m: lob_p[("main", m)] for m in TPS}
+    lob_all = {m: lob_p[("all", m)] for m in TPS}
 
     # ---- 3 NS1
     ns1 = d[d.used & d.group.eq(lb.GROUP_NS1)].copy()
@@ -434,6 +595,23 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
                 cells += [len(s), "–"]
         tr_rows.append(cells)
     L += _md_table(["time", "N main", "rho main", "N all frames", "rho all frames"], tr_rows)
+    sens = []
+    no9 = ns1[~ns1.strip.isin(RUN9)]
+    for m in TPS:
+        cells = [f"{m} min"]
+        for rule in ("main", "all"):
+            for sub in (ns1, no9):
+                s = sub[[col(rule, m), "value"]].dropna()
+                rho = st.spearmanr(np.log10(s.value), s[col(rule, m)]).statistic if len(s) >= 3 else math.nan
+                cells += [len(s), f1(rho, 2)]
+        sens.append(cells)
+    in9 = ", ".join(f"{s} ({conc_label(v)})" for s, v in ns1[ns1.strip.isin(RUN9)][["strip", "value"]].itertuples(index=False))
+    L += ["", "**Sensitivity check, not an exclusion: without run 9 (KF 56, 57, 58).** Chosen after seeing the "
+          "data: pipette tips were reused (rinsed) on 20 Nov, and KF 57 and KF 58 read far above other "
+          "cassettes at similar levels. Every other number in this report keeps run 9. "
+          f"Run 9 cassettes among the usable NS1 cassettes: {in9 or 'none'}.", ""]
+    L += _md_table(["time", "N main", "rho main", "N main without run 9", "rho main without run 9",
+                    "N all", "rho all", "N all without run 9", "rho all without run 9"], sens)
     L += ["", "### 3b. Each NS1 cassette (test contrast, DN; main / all frames)", ""]
     L += _md_table(["strip", "ng/mL", "phone / setup"] + [f"{m} min" for m in TPS],
                    [[s.strip, conc_label(s.value), s.phone_setup]
@@ -453,13 +631,13 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
               f"concentration gave a test line more than 3 DN darker than the higher one in "
               f"{sum(x == 'darker' for x, _ in inv)} of {len(inv)} videos "
               f"({', '.join(n for x, n in inv if x == 'darker') or 'none'}); within 3 DN in "
-              f"{', '.join(n for x, n in inv if x == 'within 3 DN') or 'none'}. Reported as observed; strip identity follows the "
-              "slot rule only and was not changed. Round 2 cassettes at low concentrations (e.g. KF 57 at 1 ng/mL, "
+              f"{', '.join(n for x, n in inv if x == 'within 3 DN') or 'none'}. Reported as observed; strip identity is as "
+              "named (strip order checked by the team, 21 Nov). Round 2 cassettes at low concentrations (e.g. KF 57 at 1 ng/mL, "
               "KF 58 at 50 ng/mL) read far darker than Round 1 cassettes at similar or higher concentrations."]
     L += [""]
     for m in (15, 10):
-        _figure(L, fig_dose, d, m, lob_all[m], figdir / f"dose_response_{m}min.png", alt=f"Dose response {m} min",
-                name=f"dose_response_{m}min.png")
+        _figure(L, fig_dose, d, m, lob_all[m], figdir / f"dose_response_{m}min.png",
+                "pooled Nov + Oct PBS + BSA, all frames", alt=f"Dose response {m} min", name=f"dose_response_{m}min.png")
 
     L += ["### 3c. Four-parameter logistic fit (descriptive)", "",
           "Fitted only when at least 8 cassettes and 6 different concentrations have a value. "
@@ -522,7 +700,7 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
             lob = lobs[m]
             s = ns1[[col(rule, m), "value", "strip"]].dropna()
             if not np.isfinite(lob):
-                low_rows.append([f"{m} min", RULES[rule][2], "–", len(s), "LoB not computable (PBS + BSA N < 3)", ""])
+                low_rows.append([f"{m} min", RULES[rule][2], "–", len(s), "LoB not computable (pooled N < 3)", ""])
                 continue
             above = s[s[col(rule, m)] > lob]
             below = s[s[col(rule, m)] <= lob]
@@ -530,10 +708,17 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
                              (f"{conc_label(above.value.min())} ng/mL ({above.loc[above.value.idxmin(), 'strip']})"
                               if len(above) else "none above"),
                              ", ".join(f"{r.strip} ({conc_label(r.value)})" for r in below.itertuples()) or "none"])
-    L += _md_table(["time", "rule", "LoB (PBS + BSA)", "N", "lowest above LoB", "at or below LoB"], low_rows)
-    L += ["", "The ordering is not monotonic: some low concentrations sit above the limit while higher ones sit "
-          "below it. With one cassette per level this cannot be separated from cassette-to-cassette or "
-          "phone/setup differences.", ""]
+    L += _md_table(["time", "rule", "LoB (pooled PBS + BSA)", "N", "lowest above LoB", "at or below LoB"], low_rows)
+    s15 = ns1[[col("all", 15), "value", "strip"]].dropna()
+    s15 = s15[s15[col("all", 15)] > lob_all[15]] if np.isfinite(lob_all[15]) else s15.iloc[0:0]
+    if len(s15) and s15.loc[s15.value.idxmin(), "strip"] in RUN9:
+        rest = s15[~s15.strip.isin(RUN9)]
+        L += ["", f"At 15 min (all frames) the lowest level above the limit is a run 9 cassette "
+              f"({s15.loc[s15.value.idxmin(), 'strip']}). Sensitivity check without run 9: "
+              + (f"{conc_label(rest.value.min())} ng/mL ({rest.loc[rest.value.idxmin(), 'strip']})." if len(rest) else "none above.")]
+    L += ["", "Limit: the pooled November + October PBS + 1% BSA limit for that time and rule (section 2). With one "
+          "cassette per level, a single cassette above or below the limit cannot be separated from "
+          "cassette-to-cassette or phone/setup differences.", ""]
 
     L += ["### 3f. T/C ratio (secondary)", ""]
     tc_rows = []
@@ -584,7 +769,7 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
 
     # ---- 5 positive control
     pc = d[d.used & d.group.eq(lb.GROUP_PC)]
-    L += ["## 5. Kit positive control (relative units, never ng/mL)", ""]
+    L += ["## 5. Oscar NS1 positive control (relative units, never ng/mL)", ""]
     L += _md_table(["strip", "dilution", "phone / setup"] + [f"{m} min" for m in TPS],
                    [[s.strip, f"1 in {s.value:g}", s.phone_setup]
                     + [f"{f1(s[col('main', m)])} / {f1(s[col('all', m)])}" for m in TPS] for _, s in pc.iterrows()])
@@ -598,18 +783,18 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
     L += ["", "Spearman rho of contrast with log2 dilution factor (expected negative):", ""]
     L += _md_table(["time", "N main", "rho main", "N all", "rho all"], pcr)
     L += [""]
-    _figure(L, fig_pc, d, figdir / "positive_control.png", alt="Positive control", name="positive_control.png")
+    _figure(L, fig_pc, d, figdir / "positive_control.png", alt="Oscar NS1 positive control", name="positive_control.png")
 
     # ---- 6 early detection
     L += ["## 6. Early detection", "",
           f"Earliest time after the background clears (and while the regions apply) from which the test "
           f"contrast stays above the blank limit for {PERSIST_S:.0f} s (at least {PERSIST_MIN_FRAMES} frames, "
-          f"every one above). Limit: the PBS + BSA LoB at 15 min under the all-frames rule, "
-          f"{f1(lob15, 2)} DN, used for both rules because the main rule has too few blanks for a limit. "
-          "Only three blank cassettes set this limit.", ""]
+          f"every one above). Limit: the pooled November + October PBS + 1% BSA LoB at 15 min for the same rule: "
+          f"{f1(lob_p[('main', 15)], 2)} DN (main, N {stats(bv[('pooled', 'main', 15)])[0]}) and "
+          f"{f1(lob_p[('all', 15)], 2)} DN (all frames, N {stats(bv[('pooled', 'all', 15)])[0]}).", ""]
     ed_rows = []
     for _, s in d[d.used & d.group.isin([lb.GROUP_NS1, lb.GROUP_PC])].iterrows():
-        em, ea = early_detection(s, lob15, "main"), early_detection(s, lob15, "all")
+        em, ea = early_detection(s, lob_p[("main", 15)], "main"), early_detection(s, lob_p[("all", 15)], "all")
         ed_rows.append([s.strip, s.group, conc_label(s.value) if s.group == lb.GROUP_NS1 else f"1 in {s.value:g}",
                         s.phone_setup, f1(s.clearing_s / 60.0, 1) if np.isfinite(s.clearing_s) else "–",
                         f1(em / 60.0, 1) if np.isfinite(em) else "never", f1(ea / 60.0, 1) if np.isfinite(ea) else "never"])
@@ -620,34 +805,45 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
     picks = [("KF 09", "blank KF 09"), ("KF 35", "2 ng/mL KF 35"), ("KF 59", "100 ng/mL KF 59"),
              ("KF 52", "100K ng/mL KF 52")]
     _figure(L, fig_traces, d, [p for p in picks if p[0] != "KF 09"] + [picks[0]], lob15, figdir / "example_traces.png",
-            alt="Example traces", name="example_traces.png")
+            "pooled PBS + BSA, 15 min, all frames", alt="Example traces", name="example_traces.png")
 
     # ---- 7 reader vs eye
     L += ["## 7. Reader vs eye", ""]
-    eyes = d[d.group.eq(lb.GROUP_NS1)][["eye_15min", "eye_20min"]].fillna("").astype(str).apply(lambda c: c.str.strip())
-    if not (eyes != "").any().any():
-        L += ["Not filled yet: `eye_15min` and `eye_20min` in `samples_to_fill.csv` are empty. When they are filled "
-              "(line / faint / no line, read by an operator blind to the tubes), this section compares them with "
-              "the reader's call (test contrast above the PBS + BSA LoB) at 15 and 20 min. The reader's 20-min value "
-              "is computed from trace.csv exactly like the other time points.", ""]
+    rve = reader_vs_eye(d, lob_p)
+    if rve.empty:
+        L += ["Not filled yet: `eye_15min` and `eye_20min` in `samples_to_fill.csv` are empty. The team's blinded "
+              "reader recorded which NS1 cassettes showed no test line at 15 and 20 min; once those strip lists "
+              "are entered (`scripts/fill_eye_reads.py`), this section compares them with the reader's call "
+              "(test contrast above the pooled PBS + BSA limit of blank, section 2) at 15 and 20 min. The "
+              "reader's 20-min value is computed from trace.csv exactly like the other time points.", ""]
     else:
-        lob20 = stats([value_at(s, 20, "all") for _, s in d[d.used & d.group.eq(lb.GROUP_BSA)].iterrows()])[3]
-        er = []
-        agree = {15: [0, 0], 20: [0, 0]}
-        for _, s in ns1.iterrows():
-            v15, v20 = s[col("all", 15)], value_at(s, 20, "all")
-            calls = []
-            for m, v, lob, e in ((15, v15, lob15, s.eye_15min), (20, v20, lob20, s.eye_20min)):
-                rc = "line" if np.isfinite(v) and np.isfinite(lob) and v > lob else ("no line" if np.isfinite(v) and np.isfinite(lob) else "–")
-                eye = str(e or "").strip().lower()
-                if rc != "–" and eye:
-                    agree[m][1] += 1
-                    agree[m][0] += int((rc == "line") == (eye in ("line", "faint")))
-                calls += [f"{f1(v)} → {rc}", eye or "–"]
-            er.append([s.strip, conc_label(s.value)] + calls)
-        L += _md_table(["strip", "ng/mL", "reader 15 min (all frames)", "eye 15 min", "reader 20 min", "eye 20 min"], er)
-        L += ["", f"Agreement (faint counted as line): 15 min {agree[15][0]}/{agree[15][1]}, "
-              f"20 min {agree[20][0]}/{agree[20][1]}. LoB at 20 min (PBS + BSA, all frames): {f1(lob20, 2)} DN.", ""]
+        L += ["Eye: the team's blinded reader (\"no line\" for the listed strips, a visible line on every other NS1 "
+              "cassette). Reader: test contrast above the pooled PBS + 1% BSA limit of blank for the same time and "
+              "rule (section 2) = line. \"–\" = no reader value at that time (reasons in section 1b).", ""]
+        summ = []
+        for m in (15, 20):
+            for rule in ("main", "all"):
+                k = f"{rule}_{m}"
+                neg = rve[rve[f"eye_{m}"].eq("no line")]
+                pos = rve[rve[f"eye_{m}"].eq("line")]
+                negv, posv = neg[neg[f"dn_{k}"].notna()], pos[pos[f"dn_{k}"].notna()]
+                above = negv[negv[f"call_{k}"].eq("line")]
+                below = posv[posv[f"call_{k}"].eq("no line")]
+                summ.append([f"{m} min", RULES[rule][2].split(" (")[0], f1(lob_p[(rule, m)], 2),
+                             f"{len(neg)} ({len(negv)} with a value)",
+                             f"{len(above)}: " + (", ".join(f"{r.strip} {r[f'dn_{k}']:.1f} DN" for _, r in above.iterrows()) or "none"),
+                             f"{len(pos)} ({len(posv)} with a value)",
+                             f"{len(below)}: " + (", ".join(f"{r.strip} {r[f'dn_{k}']:.1f} DN" for _, r in below.iterrows()) or "none")])
+        L += _md_table(["time", "rule", "pooled LoB (DN)", "eye: no line", "of those, reader above LoB",
+                        "eye: line", "of those, reader at or below LoB"], summ)
+        L += ["", "Each NS1 cassette (reader DN → call; main / all frames):", ""]
+        L += _md_table(["strip", "ng/mL", "eye 15 min", "reader 15 min", "eye 20 min", "reader 20 min"],
+                       [[r.strip, conc_label(r.value), r.eye_15 or "–",
+                         " / ".join(f"{f1(r[f'dn_{ru}_15'])} → {r[f'call_{ru}_15']}" for ru in ("main", "all")),
+                         r.eye_20 or "–",
+                         " / ".join(f"{f1(r[f'dn_{ru}_20'])} → {r[f'call_{ru}_20']}" for ru in ("main", "all"))]
+                        for _, r in rve.iterrows()])
+        L += [""]
 
     # ---- 8 grey rules
     L += ["## 8. Main rule vs all frames", ""]
@@ -722,7 +918,7 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
           + ". Most of these have a measured C-to-T distance 4–5 px shorter than the fixed 81.9 px × scale. "
           "The box is 12 px wide, so it still covers most of the line, but the test contrast of these cassettes "
           "is likely underestimated (roughly 10–25% from the frames; `scripts/checks/box_offset_effect.py`). "
-          "Kept as decided (81.9 px); listed here for a decision.", ""]
+          "Kept at the fixed 81.9 px (team decision, 21 Nov); listed as a limitation in section 11.", ""]
     nol = d[d.end_control_box_check.fillna("").eq("no visible line here")]
     L += ["No visible control line under the box on the last frames: "
           + "; ".join(f"{who(r)} ({r.exclusion_reason or 'used'})" for _, r in nol.iterrows()) + ".", ""]
@@ -744,9 +940,24 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
           "Old CAD mat), so phone and setup effects cannot be separated. Picture orientation is confounded with both.",
           f"- No 2-min point: {int(pd.to_numeric(d[d.used].test_2min_dn, errors='coerce').notna().sum())} usable "
           "cassettes have a 2-min value, because the background has not cleared by then.",
-          "- The blank limit rests on three PBS + BSA cassettes under the all-frames rule; the main rule has fewer.",
+          f"- The pooled blank limit at 15 min rests on {stats(bv[('pooled', 'all', 15)])[0]} PBS + 1% BSA cassettes "
+          f"(all frames; {stats(bv[('Nov', 'all', 15)])[0]} November, {stats(bv[('Oct', 'all', 15)])[0]} October) and "
+          f"{stats(bv[('pooled', 'main', 15)])[0]} under the main rule; at 4 min there are too few blanks for a limit.",
           "- Many cassettes lose time points to slow drift (OnePlus) or grey-reference screening (iPhone); the "
           "movement and screening rules were fixed before these results and were not tuned.",
           "- Round 2 repeats were recorded on different phones/setups from Round 1 for most levels.",
-          "- The automatic regions were checked by eye on pictures, not by hand marking for every cassette.", ""]
+          "- The automatic regions and starts were checked by eye on the pictures (check sheet); no cassette was "
+          "marked by hand.",
+          "- Test boxes off their line at the time used (kept at the fixed 81.9 px C-to-T distance, team decision): "
+          + ("; ".join(f"{r.strip} ({r.test_box_offset_px:+.1f} px)" for r in offs.itertuples()) or "none")
+          + ". Their test contrast is probably underestimated by roughly 10–25%.",
+          "- Strip identity is as named (first strip = slot A); the team checked the strip order on 21 Nov.",
+          "- The October 2026 blanks come from saved traces only (videos deleted 18 Nov): no movement check, "
+          "and their blank type (PBS + 1% BSA) is the team's description, not in the saved metadata. "
+          "Most October clips are too short for a 15-min value.",
+          "- Run 9 (KF 56, 57, 58; tips reused and rinsed on 20 Nov) is kept in every number; section 3a and "
+          "section 12 show the sensitivity check without it.", ""]
+
+    # ---- 12 model v2
+    L += model_v2_section(path.parent / "model_v2")
     path.write_text("\n".join(str(x) for x in L))

@@ -1,7 +1,7 @@
 """Sample information from logbook-style video names (pilot recordings only).
 
     KF 31, 32 10K, 50K.MOV                          strips KF 31 (slot A) 10 000 ng/mL, KF 32 (slot B) 50 000 ng/mL
-    KF 18, 19 (1to 4, 1 to 16) Positive Control.MOV positive control, 1 in 4 and 1 in 16 (relative units)
+    KF 18, 19 (1to 4, 1 to 16) Positive Control.MOV Oscar NS1 positive control, 1 in 4 and 1 in 16 (relative units)
     KF 16, 17 PBS + BSA ( sol. added to K17 first)  PBS + 1% BSA blanks
     KF 01, 02 - PBS.MOV                             plain PBS blanks
 
@@ -10,7 +10,7 @@ Rules given by the team on 20 Nov 2026:
   the third C (runs with three cassettes);
 - values pair with strips in the same order;
 - "K" = thousand ng/mL; a plain number is ng/mL; recombinant NS1 is in PBS + 1% BSA; values are nominal;
-- "1toN" / "1 to N" = Raj Biosis positive control at 1 part in N total (relative units, never ng/mL);
+- "1toN" / "1 to N" = Oscar NS1 positive control (the kit's own control) at 1 part in N total (relative units, never ng/mL);
 - names containing "discarded", "not of use" or "wasted" mean status = discarded.
 Line strength is never used to decide which strip is which.
 """
@@ -24,7 +24,7 @@ import auto_sources as srcinfo
 
 GROUP_PBS = "PBS"
 GROUP_BSA = "PBS + 1% BSA"
-GROUP_PC = "positive control"
+GROUP_PC = "Oscar NS1 positive control"
 GROUP_NS1 = "recombinant NS1"
 UNIT_NG = "ng/mL"
 UNIT_DILUTION = "1 in N (relative)"

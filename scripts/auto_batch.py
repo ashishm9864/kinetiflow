@@ -12,6 +12,7 @@ cassette's start. Re-running analyses only new videos.
 
 Outputs (default auto_batch_out/):
   results.csv, check_sheet.html, calibration_report.md  - rebuilt each run from the records below
+  october_blanks.csv                                    - October 2026 blanks from saved traces (src/auto_october.py)
   cassettes.jsonl, ledger.jsonl                          - append-only master records
   samples_to_fill.csv                                    - fill in sample info for videos whose
                                                            names do not follow 2026-11-20_A-buffer_B-NS1-1000ng.mov
@@ -38,6 +39,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import auto_batch_core as core  # noqa: E402
 import auto_boxcheck as boxcheck  # noqa: E402
 import auto_report as report  # noqa: E402
+import auto_october as october_blanks  # noqa: E402
 import auto_frames as af  # noqa: E402
 import auto_logbook as logbook  # noqa: E402
 import auto_outputs as outputs  # noqa: E402
@@ -93,6 +95,21 @@ def box_check(out_dir: Path, folder_hashes: dict[Path, str], log=print) -> int:
     return boxcheck.run(out_dir, cassettes, paths, turns, log=log)
 
 
+def copy_model_v2_results(out_dir: Path, run_dir: Path) -> None:
+    """MODEL_V2_RESULTS.md next to the report (section 12 points to it). A changed copy is kept as
+    MODEL_V2_RESULTS.before_<time>.md before it is replaced."""
+    src = ROOT / "MODEL_V2_RESULTS.md"
+    if not src.exists():
+        return
+    text = src.read_text()
+    dest = out_dir / src.name
+    if dest.exists() and dest.read_text() != text:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        dest.rename(out_dir / f"MODEL_V2_RESULTS.before_{stamp}.md")
+    dest.write_text(text)
+    (run_dir / src.name).write_text(text)
+
+
 def rebuild(out_dir: Path, run_dir: Path, run_id: str, current: dict | None = None) -> list[dict]:
     """results.csv, check sheet and calibration report from the append-only records."""
     cassettes, videos_latest = latest_records(out_dir)
@@ -100,10 +117,14 @@ def rebuild(out_dir: Path, run_dir: Path, run_id: str, current: dict | None = No
                               boxcheck.read_checks(out_dir), outputs.read_orientation_checks(out_dir))
     for r in rows:   # files may have been renamed or moved since they were analysed
         r["current_file"] = (current or {}).get(r.get("video_sha256", ""), "(not in the folder now)")
+    october, dropped = october_blanks.load(ROOT)          # saved traces only; empty if data/ is absent
+    copy_model_v2_results(out_dir, run_dir)
     for name, writer in (("results.csv", lambda p: outputs.write_results(rows, p)),
+                         ("october_blanks.csv", lambda p: october_blanks.write_csv(october, p) if october else None),
                          ("check_sheet.html", lambda p: outputs.write_check_sheet(
                              rows, list(videos_latest.values()), out_dir, p, run_id)),
-                         ("calibration_report.md", lambda p: report.write_report(rows, p, run_id))):
+                         ("calibration_report.md", lambda p: report.write_report(
+                             rows, p, run_id, october=october, october_dropped=dropped))):
         writer(run_dir / name)
         if name == "check_sheet.html":  # the run copy points at ../../pictures
             text = (run_dir / name).read_text().replace("src='pictures/", "src='../../pictures/")

@@ -30,6 +30,9 @@ through the unchanged `analyze_recording()`.
 | `cassettes.jsonl`, `ledger.jsonl` | append-only master records (one line per cassette / per video) |
 | `cassettes/<video>_<slot>_<sha>/` | the `analyze_recording` outputs: `trace.csv`, `summary.json`, `report.md` |
 | `tracks/<sha>.csv` | per-second position, well and membrane signals for each cassette |
+| `october_blanks.csv` | the October 2026 PBS + BSA blanks, recomputed from their saved traces (see below) |
+| `MODEL_V2_RESULTS.md` | copy of the model v2 write-up (section 12 of the report points to it; a changed copy is kept as `MODEL_V2_RESULTS.before_<time>.md`) |
+| `poster_figures/` | 300-dpi poster figures from `python scripts/poster_figures.py` (run it after a rebuild) |
 | `runs/<run>/` | this run's copies of results, check sheet and report (earlier versions are never lost) |
 
 `results.csv`, `check_sheet.html` and `calibration_report.md` are rebuilt from
@@ -44,8 +47,8 @@ Logbook names are read automatically (rules from the team, 20 Nov 2026, in
 (slot A, the upper cassette when the wells point right) at 10 000 ng/mL and
 KF 32 (slot B) at 50 000 ng/mL. `K` = thousand ng/mL, and a plain number is
 ng/mL (recombinant NS1 in PBS + 1% BSA, nominal). `PBS` and `PBS + BSA` are
-blanks. `Positive Control (1to4, …)` is the kit control at 1 part in N
-(relative units). Names containing `discarded`, `not of use` or `wasted` get
+blanks. `Positive Control (1to4, …)` is the Oscar NS1 positive control (the
+kit's own) at 1 part in N (relative units). Names containing `discarded`, `not of use` or `wasted` get
 status `discarded`. Line strength is never used to decide which strip is which.
 
 `samples_to_fill.csv` has one row per detected cassette. It is matched to the
@@ -55,7 +58,11 @@ phone, eye_15min, eye_20min, cassette_lot, thumbnail, name_notes, notes,
 filled_from, video, video_sha256`. `series` comes from the recording date
 (e.g. `NS1 pilot 2026-11`), so this series is never confused with the October
 KF-0xx recordings. `eye_15min` and `eye_20min` (line / faint / no line) are
-for the logbook readings. New videos get their rows filled from the name when
+for the blinded eye readings. Once the team gives the strips read as "no line",
+`python scripts/fill_eye_reads.py --no-line-15 "KF 35, KF 41" --no-line-20 "KF 35"`
+marks those "no line" and every other NS1 cassette "line" (`--dry-run` first;
+the previous sheet is kept as a dated copy), then `--rebuild-only` fills
+section 7 of the report. New videos get their rows filled from the name when
 they are first analysed. Anything that cannot be read is printed and left
 blank, never guessed. To refill the whole sheet from the current names, run
 `python scripts/fill_samples_from_names.py recordings/`. It keeps the previous
@@ -168,6 +175,20 @@ also run on its own with `python scripts/auto_box_check.py recordings/`):
 `results.csv` and the check sheet show all of these, with a picture of both
 checks for each cassette. The check is append-only. Re-checking means moving
 `box_check.csv` aside under a new name; the pictures get a new name each run.
+
+## October 2026 blanks from saved traces
+
+The October videos were deleted on 18 Nov, but each analysis under
+`data/pilot_recordings/*/analysis/` kept `trace.csv` and `summary.json`.
+`src/auto_october.py` recomputes each cassette's values at 4, 6, 7, 10, 15 and
+20 min from those traces, counting time from the 19 Nov application-time
+corrections (`data/_recheck_apptime/corrected_2026-11-19/`), with the same
+clearing detection, ±5 s windows and both grey rules as the November
+cassettes. There is no video, so the movement check cannot run. One value per
+cassette (the latest named analysis); demonstration and software-test runs are
+left out. The rows go to `october_blanks.csv` (series `Oct 2026`, strips
+`Oct KF-0xx`) and into the report's blank limits (November, October, pooled).
+They are not in `results.csv` and not in the model v2 test.
 
 ## Sending the results to the team
 

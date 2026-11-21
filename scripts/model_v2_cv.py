@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Leave-one-video-out test of model v2 against the early-prefix persistence baseline.
 
-    python scripts/model_v2_cv.py            # reads auto_batch_out/, writes auto_batch_out/model_v2/
+    python scripts/model_v2_cv.py            # reads auto_batch_out/, writes auto_batch_out/model_v2/<tag>/
+    python scripts/model_v2_cv.py --exclude-strips "KF 56,KF 57,KF 58" --tag ns1_lebani_without_run9
+
+The first run (21 Nov, placeholder k constants) is in auto_batch_out/model_v2/cv_*.{csv,json}.
 
 Task: forecast each cassette's 15-min test contrast from the first 4 min (240 s) and the first
 6 min (360 s) after its start, with a 90% interval and a retest flag.
@@ -210,10 +213,21 @@ def _paired(d: pd.DataFrame, other: str) -> dict:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", type=Path, default=ROOT / "auto_batch_out")
+    p.add_argument("--constants", choices=sorted(M.CONSTANTS), default=M.ACTIVE_CONSTANTS,
+                   help="starting value and bounds of k (default: the NS1 values)")
+    p.add_argument("--exclude-strips", default="",
+                   help="comma-separated strips left out entirely, e.g. 'KF 56,KF 57,KF 58' (sensitivity checks)")
+    p.add_argument("--tag", default="",
+                   help="write to model_v2/<tag>/ (earlier results are never overwritten)")
     args = p.parse_args(argv)
+    M.use_constants(args.constants)
     res = pd.read_csv(args.out / "results.csv")
     res = res[res.included_in_calibration.eq("yes")]
-    dest = args.out / "model_v2"
+    excluded = [s.strip() for s in args.exclude_strips.split(",") if s.strip()]
+    res = res[~res.strip.isin(excluded)]
+    dest = args.out / "model_v2" / (args.tag or args.constants)
+    if (dest / "cv_summary.json").exists():
+        raise SystemExit(f"{dest} already has results; choose another --tag (earlier results are kept)")
     dest.mkdir(parents=True, exist_ok=True)
     summary, all_rows = {}, []
     for rule in RULES:
@@ -239,6 +253,8 @@ def main(argv=None) -> int:
                 "v2": metrics(d, "v2"), "baseline": metrics(d, "base"),
                 "rescaled_baseline": metrics(d, "line"), "paired": paired,
                 "paired_v2_vs_rescaled": _paired(d, "line")}
+    summary["settings"] = {"constants": args.constants, "k_start": M.K_START, "k_bounds": list(M.K_BOUNDS),
+                           "excluded_strips": excluded}
     out = pd.concat(all_rows, ignore_index=True)
     out.to_csv(dest / "cv_predictions.csv", index=False)
     (dest / "cv_summary.json").write_text(json.dumps(summary, indent=1))
