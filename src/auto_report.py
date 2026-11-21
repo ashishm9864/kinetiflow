@@ -709,13 +709,15 @@ def write_report(rows: list[dict], path: Path, run_id: str, exposure_note: str |
                               if len(above) else "none above"),
                              ", ".join(f"{r.strip} ({conc_label(r.value)})" for r in below.itertuples()) or "none"])
     L += _md_table(["time", "rule", "LoB (pooled PBS + BSA)", "N", "lowest above LoB", "at or below LoB"], low_rows)
-    s15 = ns1[[col("all", 15), "value", "strip"]].dropna()
-    s15 = s15[s15[col("all", 15)] > lob_all[15]] if np.isfinite(lob_all[15]) else s15.iloc[0:0]
-    if len(s15) and s15.loc[s15.value.idxmin(), "strip"] in RUN9:
-        rest = s15[~s15.strip.isin(RUN9)]
-        L += ["", f"At 15 min (all frames) the lowest level above the limit is a run 9 cassette "
-              f"({s15.loc[s15.value.idxmin(), 'strip']}). Sensitivity check without run 9: "
-              + (f"{conc_label(rest.value.min())} ng/mL ({rest.loc[rest.value.idxmin(), 'strip']})." if len(rest) else "none above.")]
+    for rule, lim, name in (("main", lob_main, "main rule"), ("all", lob_all, "all frames")):
+        s15 = ns1[[col(rule, 15), "value", "strip"]].dropna()
+        s15 = s15[s15[col(rule, 15)] > lim[15]] if np.isfinite(lim[15]) else s15.iloc[0:0]
+        if len(s15) and s15.loc[s15.value.idxmin(), "strip"] in RUN9:
+            rest = s15[~s15.strip.isin(RUN9)]
+            L += ["", f"At 15 min ({name}) the lowest level above the limit is a run 9 cassette "
+                  f"({s15.loc[s15.value.idxmin(), 'strip']}). Sensitivity check without run 9: "
+                  + (f"{conc_label(rest.value.min())} ng/mL ({rest.loc[rest.value.idxmin(), 'strip']})."
+                     if len(rest) else "none above.")]
     L += ["", "Limit: the pooled November + October PBS + 1% BSA limit for that time and rule (section 2). With one "
           "cassette per level, a single cassette above or below the limit cannot be separated from "
           "cassette-to-cassette or phone/setup differences.", ""]
