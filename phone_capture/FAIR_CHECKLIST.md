@@ -11,6 +11,7 @@ One page for the booth. Details: `phone_capture/PHONE_APP.md`. How it works (for
 - [ ] iPhone: Settings › Camera › Formats › Most Compatible; Record Video › 1080p at 30 fps;
       Portrait Orientation Lock on; Low Power Mode off.
 - [ ] Do one complete run at home (record → upload → check the automatic boxes → result) with the same stand.
+- [ ] In that run, also try **Boxes wrong? Draw by hand** once, so you know where it is if the boxes look wrong at the fair.
 - [ ] Save a region template for the stand ("Save as template"), in case the detector is not sure and the boxes have to be drawn by hand.
 - [ ] Remember the wait: the Mac needs about 1½ minutes to find the cassettes in a 20-minute video (about 25 s for 3 minutes).
 - [ ] Backup: the `phone-app` branch is the earlier app with hand drawing only (`git switch phone-app`, then restart the launcher).

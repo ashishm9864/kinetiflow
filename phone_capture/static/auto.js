@@ -1,7 +1,8 @@
 // KinetiFlow phone app, app-auto: the Mac finds the cassettes, their four boxes and start times
 // (phone_capture/auto_detect.py, the automatic batch detector); the phone shows them with an OK
-// button. The hand-drawing screens of regions.js are offered only when the detector is not sure,
-// or set only the start time when none was found. After OK the analysis is the same as before.
+// button. The hand-drawing screens of regions.js are the main path when the detector is not sure
+// (or only the start time, when none was found); when it is sure they are one tap away under
+// "Boxes wrong? Draw by hand". After OK the analysis is the same as before.
 'use strict';
 
 function autoVideoSize() {
@@ -73,6 +74,8 @@ function renderAuto(runId, auto) {
   $('auto-ok').classList.toggle('hidden', hand || startHand);
   $('auto-hand').classList.toggle('hidden', !hand);
   $('auto-start-hand').classList.toggle('hidden', hand || !startHand);
+  // Always there when the detector was sure: the person checking the pictures has the last word.
+  $('auto-override').classList.toggle('hidden', hand);
 }
 
 window.startAuto = async function (runId) {
@@ -90,5 +93,7 @@ window.addEventListener('DOMContentLoaded', () => {
   // Only offered when the detector is not sure: the boxes it did place are the starting point.
   $('auto-hand').onclick = () => { STATE.marks.source = 'hand'; window.startRegions(STATE.marks.runId); };
   $('auto-start-hand').onclick = () => { STATE.marks.source = 'auto-start'; startAppTime(); };
+  // The detector was sure but the boxes look wrong: hand drawing, starting from its boxes and start.
+  $('auto-override').onclick = () => { STATE.marks.source = 'hand'; window.startRegions(STATE.marks.runId); };
   $('auto-back').onclick = () => show('prepared');
 });
