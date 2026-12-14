@@ -84,9 +84,7 @@ def spec_hash(family: str, spec: Mapping[str, Any]) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
-# --------------------------------------------------------------------------- #
-#  Worker side                                                                 #
-# --------------------------------------------------------------------------- #
+# Worker side
 _CACHE: Dict[str, Any] = {}
 
 
@@ -213,9 +211,7 @@ def run_job(job: Job, family: str, spec: Mapping[str, Any], hp: Mapping[str, flo
     return payload
 
 
-# --------------------------------------------------------------------------- #
-#  Orchestrator                                                                #
-# --------------------------------------------------------------------------- #
+# Orchestrator
 def load_cached(job: Job, family: str, spec: Mapping[str, Any], out: Path) -> Optional[Dict[str, Any]]:
     path = out / (job.key + ".json")
     if not path.exists() or not (out / (job.key + ".npz")).exists():

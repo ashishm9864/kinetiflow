@@ -1436,9 +1436,7 @@ def run_evaluation(
     return frame
 
 
-# --------------------------------------------------------------------------- #
-#  Nested grouped cross-validation                                             #
-# --------------------------------------------------------------------------- #
+# Nested grouped cross-validation
 NESTED_PERMUTATION_SEED = 20261011
 NESTED_GROUPS_PER_BLOCK = 4
 

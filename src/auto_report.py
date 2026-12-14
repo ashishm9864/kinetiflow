@@ -41,7 +41,7 @@ PHONE_COLOUR = {"iPhone 15 / New CAD": BLUE, "OnePlus Nord CE4 / Old CAD": ORANG
 PHONE_MARKER = {"iPhone 15 / New CAD": "o", "OnePlus Nord CE4 / Old CAD": "s"}
 
 
-# ------------------------------------------------------------------ data ---
+# Data
 
 def frame(rows: list[dict]) -> pd.DataFrame:
     d = pd.DataFrame(rows).copy()
@@ -149,7 +149,7 @@ def _md_table(header: list[str], rows: list[list]) -> list[str]:
     return out
 
 
-# --------------------------------------------------------------- figures ---
+# Figures
 
 def _style(ax, xlabel, ylabel):
     ax.set_facecolor(SURFACE)
@@ -317,7 +317,7 @@ def _figure(lines: list, fn, *args, alt: str, name: str) -> None:
         lines += [f"(Figure {name} not drawn: {type(exc).__name__}, probably no values yet.)", ""]
 
 
-# ---------------------------------------------------------------- report ---
+# Report
 
 EXPOSURE_NOTE = (
     "Check of 20 Nov 2026 (`scripts/checks/exposure_*.py`, 38 videos). The steps are **local lighting at each "

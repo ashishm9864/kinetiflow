@@ -108,7 +108,7 @@ def study(tmp_path_factory):
     return root, manifest_path, reads_path, analysis
 
 
-# ------------------------------------------------------------ unit tests
+# Unit tests
 def test_limit_of_blank_matches_armbruster_formula():
     assert ns1.limit_of_blank([1.0, 2.0, 3.0]) == pytest.approx(2.0 + 1.645 * 1.0)
     with pytest.raises(ValueError):
@@ -230,7 +230,7 @@ def test_stage2_rule_centres_on_the_readers_detection_transition():
     assert ns1.stage2_levels(hooked, exclude=[30000.0]) == [10.0, 30.0, 100.0]
 
 
-# --------------------------------------------------------- study-level tests
+# Study-level tests
 def test_study_reproduces_the_planted_physics(study):
     _, _, _, analysis = study
     r = analysis["results"]
@@ -332,7 +332,7 @@ def test_command_line_writes_auditable_outputs(study, tmp_path):
         ns1.main([str(manifest_path), str(reads_path), "--output-dir", str(out)])
 
 
-# ---------------------------------------------------------------- run sheet
+# Run sheet
 def test_runsheet_is_balanced_blinded_and_reproducible():
     a = sheet_mod.build_runsheet(11, sessions=3)
     b = sheet_mod.build_runsheet(11, sessions=3)
@@ -359,7 +359,7 @@ def test_dilution_plan_volumes_are_pipettable_and_conserve_mass():
         sheet_mod.dilution_plan(LEVELS, {}, stock_ng_per_ml=1e8)
 
 
-# ------------------------------------------------------- run sheet blinding
+# Run sheet blinding
 TYPED_SEED = 918_273_645_546_372_819_201_337    # >= 2**64, distinctive in any file
 
 

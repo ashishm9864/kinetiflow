@@ -58,7 +58,7 @@ def detect_front(t, s) -> dict:
     return _NS1.detect_front(np.asarray(t, float), np.asarray(s, float))
 
 
-# ------------------------------------------------------------- start time ---
+# Start time
 
 def _first_sustained(t, mask, hold_s):
     """First time from which ``mask`` stays True for at least ``hold_s`` seconds."""
@@ -148,7 +148,7 @@ def detect_start(t, well, membrane, well_visible: bool = True) -> dict:
     return out
 
 
-# --------------------------------------------------------------- movement ---
+# Movement
 
 def track_shifts(frames_crops, reference_crop) -> np.ndarray:
     """(n, 3) array of dx, dy, response: shift of each crop relative to the reference."""
@@ -267,7 +267,7 @@ def classify_movement(t, across, along, response, start_s=math.nan) -> dict:
     return out
 
 
-# ------------------------------------------------- trace-based measurements ---
+# Trace-based measurements
 
 def accepted_trace(trace: pd.DataFrame) -> pd.DataFrame:
     acc = trace.frame_accepted.astype(str).str.lower().isin(["true", "1"])

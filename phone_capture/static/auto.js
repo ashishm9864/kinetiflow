@@ -1,4 +1,4 @@
-// KinetiFlow phone app, app-auto: the Mac finds the cassettes, their four boxes and start times
+// KinetiFlow phone app, automatic boxes: the Mac finds the cassettes, their four boxes and start times
 // (phone_capture/auto_detect.py, the automatic batch detector); the phone shows them with an OK
 // button. The hand-drawing screens of regions.js are the main path when the detector is not sure
 // (or only the start time, when none was found); when it is sure they are one tap away under

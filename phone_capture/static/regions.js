@@ -1,5 +1,5 @@
-// KinetiFlow phone app, feature D: mark the measurement regions and the application time.
-// app-auto: these screens are now the fallback, used only when the Mac's automatic boxes are not sure
+// KinetiFlow phone app: mark the measurement regions and the application time by hand.
+// These screens are the fallback, used only when the Mac's automatic boxes are not sure
 // (or, for the start time alone, when no start was found); see auto.js.
 // Regions are [x, y, width, height] in whole pixels of the decoded video frame, exactly as on the
 // desktop page. Frames come from the Mac as JPEG, read with the same decoder as the analysis.
@@ -11,7 +11,7 @@ const REGION_SHORT = { test: 'Test', control: 'Control', background: 'Backgr.', 
 const REGION_COLOUR = { test: '#c2185b', control: '#1565c0', background: '#2e7d32', grey: '#ef6c00' };
 const REGION_DASH = { test: [], control: [8, 4], background: [3, 4], grey: [10, 4] };
 
-// ------------------------------------------------------------------ fetching frames
+// Fetching frames
 function tokenHeaders() { return TOKEN ? { 'X-KinetiFlow-Token': TOKEN } : {}; }
 
 async function fetchFrame(runId, params = {}) {
@@ -34,7 +34,7 @@ async function fetchFrame(runId, params = {}) {
   return { img, url, time: Number(response.headers.get('X-Frame-Time')), width: size[0], height: size[1] };
 }
 
-// ------------------------------------------------------------------ frame viewer with zoom and rectangles
+// Frame viewer with zoom and rectangles
 // Shows (part of) one frame on a canvas. All coordinates are original frame pixels; the canvas only
 // maps them to the screen. Dragging either zooms to the dragged box or draws a region.
 class FrameViewer {
@@ -138,7 +138,7 @@ class FrameViewer {
   }
 }
 
-// ------------------------------------------------------------------ region state
+// Region state
 // STATE.marks = { runId, width, height, firstFrameTime, regions: {A: {...}, B: {...}}, appTime: {A, B} }
 function blankMarks(runId) { return { runId, width: 0, height: 0, regions: { A: {}, B: {} }, appTime: { A: null, B: null } }; }
 function saveDraft() {
@@ -162,7 +162,7 @@ function cassetteProblems(pos) {
 }
 const cassetteUsed = pos => pos === 'A' || REGIONS.some(n => STATE.marks.regions.B[n]);
 
-// ------------------------------------------------------------------ regions screen
+// Regions screen
 let regionViewer = null, regionPos = 'A', regionTool = 'test', nudgeStep = 1;
 
 function regionShapes() {
@@ -330,7 +330,7 @@ function regionsDone() {
   startAppTime();
 }
 
-// ------------------------------------------------------------------ application-time screen
+// Application-time screen
 let timeViewer = null, timePos = 'A', timeNow = 0, timeRequest = 0, timeTimer = null;
 
 function cassetteBox(pos) {
@@ -449,7 +449,7 @@ function appTimeDone() {
   if (typeof window.startDetails === 'function') window.startDetails();
 }
 
-// ------------------------------------------------------------------ wiring
+// Wiring
 window.addEventListener('DOMContentLoaded', () => {
   for (const b of document.querySelectorAll('#cassette-tabs button')) b.onclick = () => switchCassette(b.dataset.pos);
   for (const b of document.querySelectorAll('#region-tools button')) b.onclick = () => { regionTool = b.dataset.tool; renderRegions(); };

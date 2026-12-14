@@ -53,7 +53,7 @@ def _median_frame(cache: af.FrameCache, idx) -> np.ndarray:
     return np.median(np.stack([cache.gray(i) for i in idx]), axis=0).astype(np.uint8)
 
 
-# ---------------------------------------------------------- batch fallback ---
+# Batch fallback
 
 def _batch_template_fallback(late_gray: np.ndarray, templates_dir: Path):
     """Regions from the saved batch_regions templates plus their alignment step.
@@ -90,7 +90,7 @@ def _batch_template_fallback(late_gray: np.ndarray, templates_dir: Path):
     return template["name"], float(score), slots
 
 
-# ------------------------------------------------------------- main entry ---
+# Main entry
 
 def analyse_video(video: str, out_dir: str, cache_root: str, run_id: str, offsets: dict,
                   setup_refs: dict, keep_cache: bool = False, sha256: str | None = None) -> dict:
@@ -408,7 +408,7 @@ def _one_cassette(c, p, t, cache, video_path, sha, out_dir, run_id, vinfo, orig_
     return row
 
 
-# ------------------------------------------------------------- pictures ---
+# Pictures
 
 COLOURS = {"test": (0, 0, 255), "control": (0, 170, 0), "background": (255, 140, 0), "grey": (200, 0, 200)}
 

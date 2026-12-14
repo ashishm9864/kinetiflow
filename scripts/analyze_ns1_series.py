@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 
-# ------------------------------------------------------------------ FROZEN
+# FROZEN
 UNIT = "ng/mL NS1"
 SIGNAL_DEFINITION = "background_minus_test_grey_normalized"
 PREREG_POLICY = {"endpoint_s": 900.0, "endpoint_half_window_s": 5.0, "early_window_s": 60.0,
@@ -71,7 +71,7 @@ SEED = 20261102
 SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
-# ---------------------------------------------------------------- loading
+# Loading
 def digest(path: str | Path) -> str:
     value = hashlib.sha256()
     with Path(path).open("rb") as stream:
@@ -209,7 +209,7 @@ def check_pseudoreplication(records: Sequence[dict]) -> None:
         seen[key] = record["run_id"]
 
 
-# ------------------------------------------------------- signal processing
+# Signal processing
 def detect_front(t: np.ndarray, s: np.ndarray) -> dict:
     """Half-maximum rise of the conjugate-front peak on the test-line contrast.
 
@@ -300,7 +300,7 @@ def time_to_call(curve: np.ndarray, mean: np.ndarray, sd: np.ndarray, *, t_end: 
     return float(start[hits[0]] + CALL_PERSIST_S) if hits.size else math.nan
 
 
-# ------------------------------------------------------------- statistics
+# Statistics
 def limit_of_blank(values: Sequence[float]) -> float:
     values = np.asarray(values, float)
     values = values[np.isfinite(values)]
@@ -609,7 +609,7 @@ def forecast_exploratory(frame: pd.DataFrame) -> list[dict]:
     return results
 
 
-# ---------------------------------------------------------------- analysis
+# Analysis
 def analyze_series(manifest: pd.DataFrame, reads: pd.DataFrame | None, *, inclusion: str = "strict",
                    n_boot: int = N_BOOT, seed: int = SEED) -> dict:
     if inclusion not in ("strict", "lenient"):
@@ -824,7 +824,7 @@ def analyze_series(manifest: pd.DataFrame, reads: pd.DataFrame | None, *, inclus
             "blank_envelope": envelope}
 
 
-# ------------------------------------------------------------------ output
+# Output
 def _jsonable(value):
     if isinstance(value, dict):
         return {str(k): _jsonable(v) for k, v in value.items()}

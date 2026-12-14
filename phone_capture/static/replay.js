@@ -1,4 +1,4 @@
-// KinetiFlow phone app, feature F: Replay. The saved contrast curve builds up at about 30× speed
+// KinetiFlow phone app: Replay. The saved contrast curve builds up at about 30× speed
 // beside the matching video frames. Saved outputs only (summary.json, trace.csv and the original
 // video); nothing is analysed again.
 'use strict';

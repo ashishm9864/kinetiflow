@@ -28,7 +28,7 @@ SHEET_EXTRA = ("strip", "group", "value", "unit", "series", "recording_date", "e
 Z_LOB = 1.645
 
 
-# ------------------------------------------------------------------ ledger ---
+# Ledger
 
 def read_jsonl(path: Path) -> list[dict]:
     if not path.exists():
@@ -50,7 +50,7 @@ def done_hashes(out_dir: Path) -> set[str]:
     return {sha for sha, e in latest.items() if not e.get("error")}
 
 
-# ----------------------------------------------------------------- samples ---
+# Samples
 
 def read_samples(out_dir: Path) -> dict[tuple[str, str], dict]:
     path = out_dir / "samples_to_fill.csv"
@@ -118,7 +118,7 @@ def is_blank(info: dict) -> bool:
     return False
 
 
-# ----------------------------------------------------------------- results ---
+# Results
 
 TP = [f"{m}min" for m in sig.TIME_POINTS_MIN]
 BOX_FIELDS = ["wells_point_in_picture", "orientation_on_support", "position_along_pct", "position_across_pct",
@@ -225,7 +225,7 @@ def write_results(rows: list[dict], path: Path) -> None:
         writer.writerows(rows)
 
 
-# ------------------------------------------------------------- check sheet ---
+# Check sheet
 
 def problems(row: dict) -> list[str]:
     out = []
@@ -326,7 +326,7 @@ def _fmt(v):
         return html.escape(str(v))
 
 
-# ------------------------------------------------------ calibration report ---
+# Calibration report
 
 def _stats(values):
     v = np.asarray([float(x) for x in values], float)

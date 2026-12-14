@@ -148,10 +148,8 @@ class KinetiFlowLoss(torch.nn.Module):
         )
 
 
-# --------------------------------------------------------------------------- #
-#  Self-test: computes losses, checks differentiability, and confirms the      #
-#  physics penalty actually fires on an inadmissible state.                    #
-# --------------------------------------------------------------------------- #
+# Self-test: computes losses, checks differentiability, and confirms the
+# physics penalty actually fires on an inadmissible state.
 if __name__ == "__main__":
     torch.manual_seed(0)
     T = 50

@@ -69,9 +69,7 @@ def predict_scale(model: nn.Module, inputs: ForecastInputs) -> Optional[np.ndarr
     return None if method is None else method(inputs)
 
 
-# --------------------------------------------------------------------------- #
-#  Hybrid latent ODE                                                           #
-# --------------------------------------------------------------------------- #
+# Hybrid latent ODE
 def hybrid_train_config(spec: Mapping[str, Any], hp: Mapping[str, float], seed: int,
                         epochs: int, patience: int) -> GB.TrainConfig:
     reserved = {"epochs", "patience", "seed", "tag"}
@@ -166,9 +164,7 @@ def fit_hybrid(
                      capped=time.time() - started > FIT_TIME_CAP_S)
 
 
-# --------------------------------------------------------------------------- #
-#  Matched causal TCN                                                          #
-# --------------------------------------------------------------------------- #
+# Matched causal TCN
 def tcn_config(spec: Mapping[str, Any], hp: Mapping[str, float], seed: int,
                epochs: int, patience: int) -> TCN.TCNConfig:
     reserved = {"epochs", "patience", "seed"}

@@ -60,7 +60,7 @@ def status(url, headers=None, data=None, method=None):
         return error.code, error.headers, error.read()
 
 
-# ------------------------------------------------------------------ A: LAN mode and token
+# LAN mode and token
 
 def test_lan_mode_rejects_missing_or_wrong_token():
     with lan_server() as (url, _):
@@ -188,7 +188,7 @@ def test_https_serving_with_a_certificate():
                 assert response.status == 200
 
 
-# ------------------------------------------------------------------ C: native-camera upload and preparation
+# Native-camera upload and preparation
 
 recording = server_module.recording
 
@@ -342,7 +342,7 @@ def test_user_agent_parsing():
     assert android["platform"] == "Android" and android["android_version"] == "14"
 
 
-# ------------------------------------------------------------------ IRIS step 1: --lan --http supports the camera-app path
+# --lan --http supports the camera-app path
 
 def test_lan_http_mode_serves_the_camera_app_path_with_token(monkeypatch):
     monkeypatch.setattr(server_module, "LAN_BIND", "127.0.0.1")       # never bind a real network address in tests
@@ -372,7 +372,7 @@ def test_lan_http_mode_serves_the_camera_app_path_with_token(monkeypatch):
             assert settings["device"]["platform"] == "Android"
 
 
-# ------------------------------------------------------------------ D: regions on the phone
+# Regions on the phone
 
 regions = server_module.regions
 ROIS_A = {"test": [20, 20, 40, 10], "control": [20, 50, 40, 10], "background": [70, 20, 30, 20], "grey": [100, 80, 50, 30]}
@@ -467,7 +467,7 @@ def test_templates_are_saved_per_device_and_stand():
         assert code == 400 and b"overlap" in error
 
 
-# ------------------------------------------------------------------ E: analysis and result on the phone
+# Analysis and result on the phone
 
 SETTINGS = {"endpoint_s": 20, "early_window_s": 5, "sample_hz": 1, "max_grey_drift_dn": 3, "control_min_contrast_dn": None}
 META = {"platform": "lateral_flow_antigen", "run_id": "KF-T1", "assay": "Synthetic test strip", "lot": "L1",
@@ -604,7 +604,7 @@ def test_recording_profile_loads_validates_and_falls_back():
     recording.validate_profile(json.loads(json.dumps(recording.DEFAULT_PROFILE)))     # defaults are valid
 
 
-# ------------------------------------------------------------------ IRIS step 4: chunked, resumable uploads
+# Chunked, resumable uploads
 
 uploads_module = server_module.uploads
 
@@ -720,7 +720,7 @@ def test_javascript_sha256_matches_python():
         assert out == [hashlib.sha256(p.read_bytes()).hexdigest() for p in files]
 
 
-# ------------------------------------------------------------------ IRIS step 5: fair readiness
+# Readiness checks
 
 def test_network_status_says_when_the_qr_address_is_out_of_date():
     assert lan.network_status("172.20.10.2", ["172.20.10.2"])["status"] == "ok"
@@ -760,7 +760,7 @@ def test_ffmpeg_remux_when_ffmpeg_runs():
         assert check["decodable"] and check["timestamps_ok"]
 
 
-# ------------------------------------------------------------------ IRIS step 6: replay (feature F)
+# Replay
 
 def test_replay_reads_only_saved_outputs_of_desktop_and_phone_runs():
     with plain_server() as (url, temp):

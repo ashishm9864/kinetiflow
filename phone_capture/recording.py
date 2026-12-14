@@ -39,7 +39,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-# ------------------------------------------------------------------ saving the upload
+# Saving the upload
 
 def sniff_suffix(head: bytes) -> str | None:
     """Recognise a video container from its first bytes when the file name has no usable suffix."""
@@ -98,7 +98,7 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-# ------------------------------------------------------------------ checking a video
+# Checking a video
 
 def fourcc_text(value: float) -> str:
     code = int(value)
@@ -207,7 +207,7 @@ def video_summary(path: Path, check: dict) -> dict:
             "bitrate_mbit_s": rate}
 
 
-# ------------------------------------------------------------------ preparing a copy when needed
+# Preparing a copy when needed
 
 def find_ffmpeg() -> str | None:
     """Path to ffmpeg if it actually runs on this Mac (an Intel build needs Rosetta), else None."""
@@ -300,7 +300,7 @@ def prepare(folder: Path, original_name: str, *, ffmpeg: str | None = None, avco
             "steps": steps, "original_check": check, "message": message}
 
 
-# ------------------------------------------------------------------ recording_settings.json
+# Recording_settings.json
 
 def read_settings(folder: Path) -> dict | None:
     path = Path(folder) / SETTINGS_FILE
@@ -327,7 +327,7 @@ def device_from_user_agent(user_agent: str) -> dict:
             "android_version": android.group(1) if android else None}
 
 
-# ------------------------------------------------------------------ recording_profile.json
+# Recording_profile.json
 
 PROFILE_FILE = Path(__file__).resolve().parent / "recording_profile.json"
 DEFAULT_PROFILE = {
@@ -416,7 +416,7 @@ def load_profile(path: Path = PROFILE_FILE) -> dict:
         return {**json.loads(json.dumps(DEFAULT_PROFILE)), "profile_warning": warning}
 
 
-# ------------------------------------------------------------------ container metadata (MOV/MP4)
+# Container metadata (MOV/MP4)
 # Read only, for recording_settings.json: which device and software wrote the file. This helps tell
 # a camera original from a copy the phone re-encoded (for example when picked from the photo library).
 
@@ -544,7 +544,7 @@ def _compressor(data: bytes, start: int, end: int, out: dict) -> None:
             return
 
 
-# ------------------------------------------------------------------ was the video recompressed on the phone?
+# Was the video recompressed on the phone?
 
 RECOMPRESSED_TEXT = "Video was recompressed by the phone: fine for demos, not for study data"
 

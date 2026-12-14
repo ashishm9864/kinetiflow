@@ -1,7 +1,7 @@
-"""Automatic boxes for the phone app: cassettes, regions and start times (branch app-auto).
+"""Automatic boxes for the phone app: cassettes, regions and start times.
 
 After an upload is prepared, the Mac runs the automatic batch detector on the video
-(`src/auto_batch_core.analyse_video`, unchanged: the same code that made auto_batch_out/results.csv)
+(`src/auto_batch_core.analyse_video`, the same code the batch pipeline uses)
 and keeps what the phone needs for a check: per cassette the four boxes in video pixels, the start
 time (liquid reaching the sample well), how sure the detector is, and pictures with the boxes. The
 phone shows them with an OK button. The hand-drawing screens are offered only when the detector is

@@ -34,9 +34,7 @@ SEEDS = (0, 1, 2, 3, 4)
 SHIFTS = ("trh", "lot2x", "noise2x", "mismatch2x", "supply", "conjugate")
 
 
-# --------------------------------------------------------------------------- #
-#  Loading                                                                     #
-# --------------------------------------------------------------------------- #
+# Loading
 def _json(path: Path) -> dict:
     return json.loads(path.read_text())
 
@@ -123,9 +121,7 @@ def oof_arrays(dataset: str, config: str, r: int, f: int, choice: dict, seed: in
     return merged
 
 
-# --------------------------------------------------------------------------- #
-#  Stop rule (reads inner-CV + calibration only)                               #
-# --------------------------------------------------------------------------- #
+# Stop rule (reads inner-CV + calibration only)
 def logo_coverage(prediction: np.ndarray, target: np.ndarray, groups: np.ndarray, delta: float = DELTA) -> float:
     """Leave-one-calibration-group-out SCP coverage (mean over held-out groups)."""
     covered = []
@@ -187,9 +183,7 @@ def stop_rule_decision(candidate: Mapping, stack: Mapping, improvement: float = 
             "accepted": bool(accept_rmse and accept_cov)}
 
 
-# --------------------------------------------------------------------------- #
-#  Test-time scoring                                                           #
-# --------------------------------------------------------------------------- #
+# Test-time scoring
 def _prefix_features(bundle, idx: np.ndarray, window: float) -> np.ndarray:
     """Deployable early-trace summaries for CQR heads (prefix only)."""
     t = bundle.t.numpy()
@@ -387,9 +381,7 @@ def _cal_targets_levels(dataset, config, r, f, choice, data, out):
     return arrays["cal__target"], data["bundle"].concentration_level.numpy()[idx]
 
 
-# --------------------------------------------------------------------------- #
-#  Summaries and paired statistics                                             #
-# --------------------------------------------------------------------------- #
+# Summaries and paired statistics
 def rmse(a, b) -> float:
     return float(np.sqrt(np.mean((np.asarray(a) - np.asarray(b)) ** 2)))
 
@@ -460,9 +452,7 @@ def holm(pvalues: Mapping[str, float]) -> Dict[str, float]:
     return adjusted
 
 
-# --------------------------------------------------------------------------- #
-#  Hook detection                                                              #
-# --------------------------------------------------------------------------- #
+# Hook detection
 HOOK_MIN_NG_ML = 1_000.0          # positives: C_f(0) >= 2 R0
 
 

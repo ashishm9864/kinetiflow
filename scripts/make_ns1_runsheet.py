@@ -223,7 +223,7 @@ def write_outputs(sheet: pd.DataFrame, plan: pd.DataFrame, out_dir: Path, *, see
     return written
 
 
-# ------------------------------------------------------------ verify and reveal
+# Verify and reveal
 def read_fingerprints(stamp: Path) -> dict[str, str]:
     return dict(line.split() for line in Path(stamp).read_text().splitlines() if line.startswith("  "))
 

@@ -49,7 +49,7 @@ RESULT_FIELDS = [
 ]
 
 
-# ---------------------------------------------------------------- frames ---
+# Frames
 
 def frame_at(video: Path, at_s: float | None) -> tuple[np.ndarray, float]:
     """Return the sampled frame closest to ``at_s`` seconds (last frame if shorter).
@@ -110,7 +110,7 @@ def draw_regions(frame: np.ndarray, slots: dict, label_prefix: str = "") -> np.n
     return out
 
 
-# -------------------------------------------------------------- templates ---
+# Templates
 
 def load_template(path: Path) -> dict:
     data = json.loads(Path(path).read_text())
@@ -171,7 +171,7 @@ def cmd_mark(args) -> None:
     print(f"Saved {path} and {args.name}_regions.png (check the boxes in that image).")
 
 
-# --------------------------------------------------------------- manifest ---
+# Manifest
 
 def best_template(video: Path, templates: dict[str, dict]) -> tuple[str, float]:
     best, best_score = "", -1.0
@@ -211,7 +211,7 @@ def cmd_init(args) -> None:
           "sample and known_ng_ml, delete rows for empty slots, then run the 'run' step.")
 
 
-# -------------------------------------------------------------------- run ---
+# Run
 
 def _number(value: str, default: float | None) -> float | None:
     value = (value or "").strip()
@@ -367,7 +367,7 @@ def cmd_run(args) -> None:
     print(f"Results: {args.out_dir / 'results.csv'}\nCheck sheet: {sheet}")
 
 
-# ------------------------------------------------------------------- main ---
+# Main
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__,

@@ -1,4 +1,4 @@
-"""app-auto: the Mac finds cassettes, boxes and starts; the phone checks them; hand drawing as fallback."""
+"""Automatic boxes: the Mac finds cassettes, boxes and starts; the phone checks them; hand drawing as fallback."""
 from __future__ import annotations
 
 import json

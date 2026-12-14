@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Poster figures for IRIS (22 Nov 2026), 300 dpi, from the batch outputs.
+"""Poster figures, 300 dpi, from the batch outputs.
 
     python scripts/poster_figures.py            # reads auto_batch_out/, writes auto_batch_out/poster_figures/
 
@@ -79,7 +79,7 @@ def _lob_line(ax, lob: float, label: str, x_text: float):
             bbox=dict(facecolor=SURFACE, edgecolor="none", pad=1.5, alpha=0.85))
 
 
-# ------------------------------------------------------------------ data ---
+# Data
 
 def load(out: Path) -> tuple[pd.DataFrame, list[dict], dict, dict]:
     rows = pd.read_csv(out / "results.csv", dtype=str, keep_default_na=False).to_dict("records")
@@ -91,7 +91,7 @@ def load(out: Path) -> tuple[pd.DataFrame, list[dict], dict, dict]:
     return d, october, bv, lob_p
 
 
-# --------------------------------------------------------------- figures ---
+# Figures
 
 def fig_dose(d, october, bv, lob_p, out: Path) -> list[Path]:
     plt = _plt()

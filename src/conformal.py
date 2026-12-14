@@ -335,19 +335,17 @@ def selective_accuracy(pred, true, thresholds: AbstentionThresholds, abstained) 
     )
 
 
-# --------------------------------------------------------------------------- #
-#  Small-sample conformal methods                                              #
-#                                                                              #
-#  Every method below is an immutable calibrator: fit on calibration-role      #
-#  outcomes (and, for CQR heads, a role DISJOINT from calibration), then       #
-#  interval(prediction, deployable_features).  No fit or interval routine      #
-#  accepts test outcomes, targets, or scores.  Covariate shift is handled by   #
-#  IW-CP above, whose density ratio is fit against the independent unlabeled   #
-#  wr_reference role.                                                          #
-#                                                                              #
-#  day/lot appear ONLY in fold construction (grouped_folds / the half-split),  #
-#  never as prediction or weighting features.                                  #
-# --------------------------------------------------------------------------- #
+# Small-sample conformal methods
+#
+# Every method below is an immutable calibrator: fit on calibration-role
+# outcomes (and, for CQR heads, a role DISJOINT from calibration), then
+# interval(prediction, deployable_features).  No fit or interval routine
+# accepts test outcomes, targets, or scores.  Covariate shift is handled by
+# IW-CP above, whose density ratio is fit against the independent unlabeled
+# wr_reference role.
+#
+# day/lot appear ONLY in fold construction (grouped_folds / the half-split),
+# never as prediction or weighting features.
 
 
 def recalibration_design(prediction, deployable_features) -> np.ndarray:
@@ -687,12 +685,10 @@ def fit_cqr(
     )
 
 
-# --------------------------------------------------------------------------- #
-#  Normalised SCP, Mondrian SCP                                                #
-#  binned by the *predicted* endpoint, and a per-time sequential schedule.     #
-#  Like every calibrator above they are fit on calibration outcomes only and   #
-#  their interval APIs accept predictions / model scales, never outcomes.      #
-# --------------------------------------------------------------------------- #
+# Normalised SCP, Mondrian SCP
+# binned by the *predicted* endpoint, and a per-time sequential schedule.
+# Like every calibrator above they are fit on calibration outcomes only and
+# their interval APIs accept predictions / model scales, never outcomes.
 @dataclass(frozen=True)
 class NormalizedSCPCalibrator:
     """Split conformal on |y - yhat| / sigma_hat (Lei et al. 2018 style)."""
@@ -894,18 +890,16 @@ if __name__ == "__main__":
     assert np.allclose(hi - lo, 2 * calibrator.q)
     print("FINITE-SAMPLE SCP + LEAKAGE-CLOSED API: PASS")
 
-    # ---------------------------------------------------------------------- #
-    # Model-free coverage self-test for EVERY method (target 90%).           #
-    # Synthetic residual world: a deterministic biased "model" over          #
-    # deployable-style features, heteroscedastic truth noise, day/lot groups #
-    # for the fold machinery, an independent reference pool for IW-CP, and a #
-    # disjoint "train" set for the CQR heads.  No real model, no real data.  #
-    #                                                                        #
-    # The conformal guarantee is MARGINAL over calibration draws, so the     #
-    # check averages empirical coverage over independent calibration sets    #
-    # (a single n_conf=20 draw has per-draw coverage spread wide enough to   #
-    # dip below 0.75 legitimately) and reports the across-trial 95% band.    #
-    # ---------------------------------------------------------------------- #
+    # Model-free coverage self-test for EVERY method (target 90%).
+    # Synthetic residual world: a deterministic biased "model" over
+    # deployable-style features, heteroscedastic truth noise, day/lot groups
+    # for the fold machinery, an independent reference pool for IW-CP, and a
+    # disjoint "train" set for the CQR heads.  No real model, no real data.
+    #
+    # The conformal guarantee is MARGINAL over calibration draws, so the
+    # check averages empirical coverage over independent calibration sets
+    # (a single n_conf=20 draw has per-draw coverage spread wide enough to
+    # dip below 0.75 legitimately) and reports the across-trial 95% band.
     rng = np.random.default_rng(7)
 
     def make_world(n: int, rng) -> Dict[str, np.ndarray]:

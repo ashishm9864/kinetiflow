@@ -35,7 +35,7 @@ TEMPLATES_FILE = "templates.json"
 _templates_lock = threading.Lock()
 
 
-# ------------------------------------------------------------------ frames
+# Frames
 
 def frame_at(path: Path, t_s: float | None = None, *, back_s: float = 2.0):
     """The first frame at or after video time `t_s` (None = the first frame), and its time in seconds.
@@ -100,7 +100,7 @@ def clamp_rect(rect, width: int, height: int) -> tuple[int, int, int, int]:
     return x, y, max(1, min(w, width - x)), max(1, min(h, height - y))
 
 
-# ------------------------------------------------------------------ regions
+# Regions
 
 def validate_cassette(rois: dict, width: int, height: int, position: str = "A") -> dict[str, tuple]:
     """Check one cassette's four regions: whole pixels, inside the frame, no overlap.
@@ -165,7 +165,7 @@ def overlay(frame: np.ndarray, cassettes: dict) -> np.ndarray:
     return image
 
 
-# ------------------------------------------------------------------ templates (data/phone_app/templates.json)
+# Templates (data/phone_app/templates.json)
 
 def _clean_label(text, field: str) -> str:
     text = re.sub(r"\s+", " ", str(text or "")).strip()[:60]

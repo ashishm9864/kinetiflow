@@ -42,7 +42,7 @@ BACKGROUND_WIDTH_PX = 20
 ACROSS_FRACTION = 0.6       # regions cover the central 60 % of the strip width
 
 
-# ----------------------------------------------------------- rotations ---
+# Rotations
 
 def canonical(gray: np.ndarray, k: int) -> np.ndarray:
     """Turn the frame k quarter-turns counter-clockwise (np.rot90)."""
@@ -80,7 +80,7 @@ def rect_to_canonical(rect, k: int, orig_shape) -> ROI:
     return int(x), int(y), int(w), int(h)
 
 
-# ------------------------------------------------------------ template ---
+# Template
 
 def load_cassette_template(folder: Path = TEMPLATE_DIR) -> tuple[np.ndarray, dict]:
     image = cv2.imread(str(folder / "cassette_canonical.png"), cv2.IMREAD_GRAYSCALE)
@@ -269,7 +269,7 @@ def _refine(canon, template, x0, y0, s0):
     return best
 
 
-# ------------------------------------------------------------- layout ---
+# Layout
 
 def _profile(img: np.ndarray, rows: tuple[int, int], cols: tuple[int, int], axis: int) -> np.ndarray:
     sub = img[rows[0]:rows[1], cols[0]:cols[1]].astype(float)
@@ -460,7 +460,7 @@ def confidence(c: Cassette) -> float:
     return float(round(min(match, line), 3))
 
 
-# --------------------------------------------------------------- setup ---
+# Setup
 
 def surround_descriptor(gray: np.ndarray, cassettes: list[Cassette], k: int) -> np.ndarray:
     """Histogram of local texture and brightness outside the cassettes (canonical view)."""
