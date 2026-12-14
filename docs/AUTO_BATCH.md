@@ -4,7 +4,7 @@ One command analyses every new recording in a folder without typing regions,
 start times or settings:
 
 ```sh
-.venv-review/bin/python scripts/auto_batch.py recordings/   # from the repository folder
+.venv/bin/python scripts/auto_batch.py recordings/   # from the repository folder
 ```
 
 Subfolders are included (e.g. `recordings/RECO /ONE PLUS /`). Run it again

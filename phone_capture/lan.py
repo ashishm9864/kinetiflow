@@ -30,7 +30,7 @@ class HttpsNotReady(RuntimeError):
     """HTTPS cannot be used yet; the message says what to do."""
 
 
-# ---------------------------------------------------------------- network address
+# Network address
 
 def is_lan_address(address: str) -> bool:
     """True for a private IPv4 address a phone on the same Wi-Fi can reach (not loopback)."""
@@ -96,7 +96,7 @@ def network_status(qr_address: str, addresses: list[str] | None = None) -> dict:
                        "(Control-C in its window) and start it again, then scan the new QR code."}
 
 
-# ---------------------------------------------------------------- access token
+# Access token
 
 def load_or_create_token(lan_dir: Path = LAN_DIR, *, rotate: bool = False) -> str:
     """Return the stored token, creating it once. `rotate=True` replaces it (old links stop working)."""
@@ -112,7 +112,7 @@ def load_or_create_token(lan_dir: Path = LAN_DIR, *, rotate: bool = False) -> st
     return token
 
 
-# ---------------------------------------------------------------- HTTPS via mkcert
+# HTTPS via mkcert
 
 def find_mkcert() -> str | None:
     found = shutil.which("mkcert")
@@ -147,7 +147,7 @@ def ensure_certificate(ip: str, lan_dir: Path = LAN_DIR) -> tuple[Path, Path, Pa
     """
     mkcert = find_mkcert()
     if mkcert is None:
-        raise HttpsNotReady("mkcert is not installed (expected in ~/.local/bin). See phone_capture/PHONE_APP.md.")
+        raise HttpsNotReady("mkcert is not installed (not on PATH or in ~/.local/bin). See phone_capture/PHONE_APP.md.")
     ca = ca_certificate(mkcert)
     ca_id = hashlib.sha256(ca.read_bytes()).hexdigest()[:8]
     certs = Path(lan_dir) / "certs"
@@ -165,7 +165,7 @@ def ensure_certificate(ip: str, lan_dir: Path = LAN_DIR) -> tuple[Path, Path, Pa
     return cert, key, ca
 
 
-# ---------------------------------------------------------------- QR codes
+# QR codes
 
 def qr_text(url: str) -> str | None:
     """The QR code as text blocks for the terminal, or None if the qrcode package is missing."""

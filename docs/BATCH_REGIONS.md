@@ -9,8 +9,8 @@ Files: `scripts/batch_regions.py` and `tests/test_batch_regions.py`. The per-cas
 Pick one good video per setup: one from the new CAD (fixed spots) and one from the old CAD. Choose a time when the lines are visible, for example 600 s.
 
 ```sh
-.venv-review/bin/python scripts/batch_regions.py mark /path/newcad_example.mov --name newcad --slots A B --at-s 600
-.venv-review/bin/python scripts/batch_regions.py mark /path/oldcad_example.mov --name oldcad --slots A --at-s 600
+.venv/bin/python scripts/batch_regions.py mark /path/newcad_example.mov --name newcad --slots A B --at-s 600
+.venv/bin/python scripts/batch_regions.py mark /path/oldcad_example.mov --name oldcad --slots A --at-s 600
 ```
 
 For each cassette you draw four boxes: test, control, background (clear membrane) and grey patch. Drag a box, then press Enter. If both cassettes share one grey patch or background, press C on that prompt for cassette B to reuse cassette A's box.
@@ -26,7 +26,7 @@ If the phone was placed differently between old-CAD sessions, make one template 
 Put all recordings in one folder (originals, not WhatsApp copies) and run:
 
 ```sh
-.venv-review/bin/python scripts/batch_regions.py init /path/recordings --manifest manifest.csv
+.venv/bin/python scripts/batch_regions.py init /path/recordings --manifest manifest.csv
 ```
 
 This writes one row per cassette and fills in the best-matching template. Open it in Numbers or Excel and:
@@ -42,7 +42,7 @@ Save it as CSV again.
 ## 3. Run everything
 
 ```sh
-.venv-review/bin/python scripts/batch_regions.py run manifest.csv --out-dir results_batch1 --jobs 2
+.venv/bin/python scripts/batch_regions.py run manifest.csv --out-dir results_batch1 --jobs 2
 ```
 
 The script measures how far the phone or holder moved compared with the template and shifts the boxes to match (up to 60 px). Every frame of every video is decoded, so long videos take a few minutes each. Start the run and leave it going.

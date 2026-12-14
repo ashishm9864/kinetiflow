@@ -23,6 +23,7 @@ pygments==2.21.0
 pyparsing==3.3.3
 pytest==9.1.1
 python-dateutil==2.9.0.post0
+qrcode==8.2
 scikit-learn==1.9.1
 scipy==1.18.1
 setuptools==84.0.0
@@ -31,5 +32,4 @@ sympy==1.14.0
 threadpoolctl==3.7.0
 torch==2.14.1
 torchdiffeq==0.2.5
-tqdm==4.70.1
 typing-extensions==4.16.0

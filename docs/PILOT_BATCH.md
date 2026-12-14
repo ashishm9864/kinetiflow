@@ -46,7 +46,7 @@ This is a format example, **not the complete 24 + 8 manifest**. Add every planne
 From the project directory:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 .venv-review/bin/python scripts/analyze_pilot_batch.py data/pilot_manifest.csv --output-dir results/pilot_batch_001
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python scripts/analyze_pilot_batch.py data/pilot_manifest.csv --output-dir results/pilot_batch_001
 ```
 
 This reads the per-run analyses; it does not train a neural model or modify them. Choose a new output folder when rerunning. Existing batch artifacts are protected from overwriting.

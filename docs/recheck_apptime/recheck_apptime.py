@@ -19,7 +19,7 @@ Checks printed and written to CORRECTIONS.md:
 Writes only new files: data/_recheck_apptime/corrected_2026-11-19/ and CORRECTIONS.md
 (in data/_recheck_apptime/ and docs/recheck_apptime/). Refuses to overwrite.
 
-    .venv-review/bin/python docs/recheck_apptime/recheck_apptime.py
+    .venv/bin/python docs/recheck_apptime/recheck_apptime.py
 """
 from __future__ import annotations
 

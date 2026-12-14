@@ -11,16 +11,16 @@ On the prepared Mac, double-click **Start KinetiFlow.command** in this folder. L
 Fallback, from the KinetiFlow project folder:
 
 ```sh
-.venv-review/bin/python phone_capture/server.py
+.venv/bin/python phone_capture/server.py
 ```
 
-The tested environment is `.venv-review`, using Python 3.12. The phone-analysis code needs NumPy, Pandas, SciPy and OpenCV; the browser server uses Python's standard library. PyTorch is required for the older model code, but the phone pilot does not load it. `phone_capture/requirements.txt` records the four direct dependency versions tested here. Preserve that file with the source when sharing the project.
+Tested with Python 3.12. The phone-analysis code needs NumPy, pandas, SciPy and OpenCV (plus `qrcode` for the LAN phone app); the browser server uses Python's standard library. PyTorch is only needed for the forecasting models, which the phone workflow does not load.
 
-On another Mac with Python 3.12, create the same environment name and install the phone-only dependencies from the project folder:
+To install only the phone workflow:
 
 ```sh
-python3.12 -m venv .venv-review
-.venv-review/bin/python -m pip install -r phone_capture/requirements.txt
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r phone_capture/requirements.txt
 ```
 
 Then use the launcher or server command above. This installs the phone workflow; the older scientific-model tests need the full project requirements as well.
@@ -32,7 +32,7 @@ After analysis, download **Complete run (.zip)** to keep the trace, summary and 
 An optional trusted local-network mode is:
 
 ```sh
-.venv-review/bin/python phone_capture/server.py --host 0.0.0.0
+.venv/bin/python phone_capture/server.py --host 0.0.0.0
 ```
 
 Open `http://<Mac-local-IP>:8765` on the same trusted Wi-Fi to upload a phone file. Processing still occurs on the Mac. The server is an unauthenticated research utility: use this mode only on a trusted private network, stop it after the session, and do not expose it on the internet. Local Mac upload is the default and avoids network setup.
@@ -73,7 +73,7 @@ Compare independently coded runs, repeated blank/reference levels and recording 
 The local interface is the easier operator workflow. For a scripted run, this command opens four region selectors and then writes an auditable report:
 
 ```sh
-.venv-review/bin/python src/pilot_analysis.py /absolute/path/original.mov \
+.venv/bin/python src/pilot_analysis.py /absolute/path/original.mov \
   --pick-rois --endpoint-s 900 --early-window-s 60 \
   --reaction-start-s 12 --output-dir /absolute/path/new-run-folder
 ```
@@ -83,7 +83,7 @@ The times above are **format examples**, not a recommended endpoint for every as
 The extraction-only CLI also streams a real video. Simulated extraction is now explicit:
 
 ```sh
-.venv-review/bin/python src/data_pipeline.py --demo --no-plot --output-csv /absolute/path/demo.csv
+.venv/bin/python src/data_pipeline.py --demo --no-plot --output-csv /absolute/path/demo.csv
 ```
 
 A missing or mistyped real recording path now fails and does not generate simulated output.
