@@ -11,7 +11,7 @@ const remember = (key, value) => { try { localStorage.setItem('kf_' + key, value
 const recall = key => { try { return localStorage.getItem('kf_' + key); } catch (_) { return null; } };
 const minutes = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 
-// ------------------------------------------------------------------ run details
+// Run details
 async function loadProfile() {
   if (!STATE.profile) STATE.profile = await api('/api/m/profile');
   return STATE.profile;
@@ -121,7 +121,7 @@ async function startAnalysis() {
   } finally { $('details-run').disabled = false; }
 }
 
-// ------------------------------------------------------------------ analysing
+// Analysing
 async function watchAnalysis(runId) {
   show('analysing');
   const started = Date.now();
@@ -156,7 +156,7 @@ async function watchAnalysis(runId) {
   }
 }
 
-// ------------------------------------------------------------------ result
+// Result
 let resultEntry = null, resultPos = 'A';
 
 async function showResult(runId, entry) {
@@ -233,6 +233,19 @@ async function renderCassette(runId, pos) {
   row(list, 'Grey drift limit', `${policy.max_grey_drift_dn} DN`);
   row(list, 'Control threshold', policy.control_min_contrast_dn == null ? 'none' : `${policy.control_min_contrast_dn} DN`);
   row(list, 'Protocol preset', resultEntry.preset);
+  const meta = (s.provenance || {}).metadata || {}, env = meta.ambient_sensor;
+  if (env && env.status === 'ok' || env && env.status === 'partial_coverage') {
+    const t = env.temperature_c, h = env.relative_humidity_pct;
+    row(list, 'Temperature (SHT40)', `${t.mean.toFixed(2)} °C (${t.min.toFixed(2)}–${t.max.toFixed(2)})`);
+    row(list, 'Humidity (SHT40)', `${h.mean.toFixed(1)} %RH (${h.min.toFixed(1)}–${h.max.toFixed(1)})`);
+    row(list, 'Sensor coverage', `${Math.round(100 * env.coverage_fraction)}% of application → endpoint, ${env.n_readings} readings` +
+      (env.status === 'ok' ? '' : ' · too little to fill the run fields'));
+  } else if (env) {
+    row(list, 'Temperature / humidity (SHT40)', { no_readings_in_window: 'no readings during this run (logger not running?)',
+      no_recording_start_time: 'video has no recording time, cannot match the log' }[env.status] || env.status);
+  } else if (meta.temperature_c != null || meta.relative_humidity_pct != null) {
+    row(list, 'Temperature / humidity (typed)', `${meta.temperature_c ?? '–'} °C · ${meta.relative_humidity_pct ?? '–'} %RH`);
+  }
   $('r-zip').href = data.zip ? withToken(data.zip) : '#';
   $('r-zip').classList.toggle('hidden', !data.zip);
   renderRecording(c);
@@ -329,7 +342,7 @@ function drawChart(canvas, trace, s, opts = {}) {
   $('r-chart-note').textContent = 'Actual exported observations. Shaded: early window and endpoint window. Screened-out frames are ticks at the bottom and do not connect the curves.';
 }
 
-// ------------------------------------------------------------------ recent recordings (home screen)
+// Recent recordings (home screen)
 async function loadRecent() {
   try {
     const { runs } = await api('/api/m/runs');
@@ -366,7 +379,7 @@ window.addEventListener('DOMContentLoaded', () => {
   $('details-back').onclick = () => show(STATE.marks && STATE.marks.source === 'auto' ? 'auto' : 'apptime');
   $('r-home').onclick = () => { show('home'); loadRecent(); };
   $('r-new').onclick = () => {
-    // Analyse the same video again: back to the Mac's boxes (app-auto).
+    // Analyse the same video again: back to the Mac's boxes.
     window.startAuto(STATE.runId);
   };
   loadRecent();

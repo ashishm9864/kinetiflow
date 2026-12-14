@@ -9,28 +9,27 @@ and no internet connection at runtime.
 
 ## One-time setup on the Mac
 
-1. **Python packages.** The tested environment is `.venv-review`. The phone app needs one extra
-   package, `qrcode` (pinned in `phone_capture/requirements.txt`):
-   `uv pip install --python .venv-review/bin/python -r phone_capture/requirements.txt`
-2. **Rosetta** (only needed so the Intel-only `ffmpeg` in `~/.local/bin` can run):
-   `softwareupdate --install-rosetta --agree-to-license`
-3. **mkcert** (makes the HTTPS certificate). The arm64 release binary
-   `https://github.com/FiloSottile/mkcert/releases/download/v1.4.4/mkcert-v1.4.4-darwin-arm64`
-   is installed as `~/.local/bin/mkcert` (SHA-256
-   `c8af0df44bce04359794dad8ea28d750437411d632748049d08644ffb66a60c6`, 5,174,450 bytes).
-   Then run once in Terminal, and type the Mac password when asked:
-   `~/.local/bin/mkcert -install`
+1. **Python packages.** Create the virtual environment described in the main README, then add the
+   phone app's packages: `.venv/bin/python -m pip install -r phone_capture/requirements.txt`
+2. **ffmpeg** (optional). Used only to repackage videos OpenCV cannot read; any `ffmpeg` on `PATH`
+   works (also `~/.local/bin/ffmpeg`). Without it, macOS `avconvert` handles MP4/MOV.
+3. **mkcert** (optional, only for HTTPS). Install it (`brew install mkcert`, or the release binary
+   in `PATH` or `~/.local/bin`), then run once and type the Mac password when asked:
+   `mkcert -install`
    This creates a private certificate authority that only this Mac and the phones you set up will
    trust. Its secret key stays in `~/Library/Application Support/mkcert/` and is never served or
    copied by the app.
 
 ## One-time setup on each phone: trust the certificate
 
+**Not needed for the normal workflow** (record with the phone's camera app, then upload): the
+launcher uses plain HTTP. Only in-app recording needs HTTPS.
+
 Without this, the phone shows a certificate warning, the home-screen app will not open, and
 in-app recording is unavailable.
 
 **iPhone (main route: AirDrop)**
-1. On the Mac, run `open "$(~/.local/bin/mkcert -CAROOT)"`, then AirDrop `rootCA.pem` (only that
+1. On the Mac, run `open "$(mkcert -CAROOT)"`, then AirDrop `rootCA.pem` (only that
    file, never `rootCA-key.pem`) to the iPhone. Alternative: open the app's link, accept the
    warning once, expand "Install the certificate" and tap "Download certificate" (route `/ca`).
 2. iPhone: Settings › General › VPN & Device Management › tap the mkcert profile › Install.
@@ -48,10 +47,10 @@ in-app recording is unavailable.
 
 1. Turn on the iPhone's Personal Hotspot. Join it from the Mac (Wi-Fi menu).
 2. On the Mac, double-click **`phone_capture/Start KinetiFlow Phone.command`** in Finder. It starts
-   the server in LAN mode (HTTPS if the certificate is set up, otherwise plain HTTP), opens the
-   Mac page, and keeps the Mac awake (`caffeinate`) until the window is closed. The same by hand,
-   in the project folder: `.venv-review/bin/python phone_capture/server.py --lan --open`
-   (add `--http` without the certificate).
+   the server in LAN mode over **plain HTTP** (record with the phone's camera app, then upload; no
+   certificate, so no "connection is not private" warning on the phone), starts the SHT40 logger,
+   opens the Mac page, and keeps the Mac awake (`caffeinate`) until the window is closed. The same
+   by hand, in the project folder: `.venv/bin/python phone_capture/server.py --lan --http --open`.
    The terminal prints a QR code and the phone link; the Mac page shows the same QR code. If the
    Mac leaves the network or its address changes, the Mac page shows a red warning (checked every
    10 s) and the terminal prints one.
@@ -75,7 +74,7 @@ Other options: `--max-upload-gb N` (largest accepted video, default 4 GiB), `--l
 (if the detected address is wrong, e.g. the Mac is also on Ethernet), `--port N`.
 
 Without `--lan` nothing changes: `server.py --open` serves only the Mac page on 127.0.0.1 over
-plain HTTP, exactly as before.
+plain HTTP.
 
 ## Recording with the phone's own camera app (works on every phone)
 
@@ -117,14 +116,8 @@ The Mac's copy is not a backup.
 screen and the result show, in amber: "Video was recompressed by the phone: fine for demos, not for
 study data", with the reason; `recording_settings.json` keeps the check under `recompression`,
 together with the container metadata (make, model, software, encoder) the file carries. iPhone
-Camera originals are about 14 Mbit/s at 1080p. Example: the two MP4s still on this Mac
-(`13a758b6…`, `75c54c12…`) are 3.7 Mbit/s copies written by ffmpeg ("Lavf61.7.100"), not camera
-originals.
-
-**Which button gives the original file?** To be filled in from the iPhone test (see the "Tested on"
-table): whether picking from the photo library makes iOS recompress the video ("Compressing…"),
-whether "Choose File" from the Files app avoids it, and whether videos recorded through "Use phone
-camera app" are also saved in Photos.
+Camera originals are about 14 Mbit/s at 1080p. Picking a video from the photo library can make
+iOS recompress it ("Compressing…"); choosing the file from the Files app usually avoids that.
 
 Recording tips:
 
@@ -134,7 +127,7 @@ Recording tips:
 - Start recording before applying the liquid, and do not touch the phone until the endpoint
   (20:00 after application) plus a margin has passed.
 
-## Checking the automatic boxes (app-auto)
+## Checking the automatic boxes
 
 After "Video ready" the Mac looks for the cassettes by itself: up to two cassettes, the four boxes
 on each (test line, control line, membrane background, grey reference) and each cassette's start
@@ -180,9 +173,9 @@ The detector's own files are kept in `<run>/auto/<detection id>/`:
 - the pictures;
 - the batch's per-cassette outputs.
 
-The analysis files (`trace.csv`, `summary.json`, `report.md`) are made exactly as before. In the
-end-to-end test (3 real recordings, 21 Nov 2026), the app's `trace.csv` was byte-identical to the
-batch's for the same cassettes.
+The analysis files (`trace.csv`, `summary.json`, `report.md`) are the same as for hand-drawn boxes.
+On three real recordings, the app's `trace.csv` was byte-identical to the batch's for the same
+cassettes.
 
 ## Marking the regions and the application time by hand (fallback)
 
@@ -258,11 +251,34 @@ longer on the Mac, the curve is replayed alone.
 On the Mac, to open a replay straight away in the Mac's browser (wide layout, frame beside the curve):
 
 ```
-.venv-review/bin/python phone_capture/server.py --demo data/pilot_recordings/<run folder>
+.venv/bin/python phone_capture/server.py --demo data/pilot_recordings/<run folder>
 ```
 
 This takes the run's newest analysis; give `.../analysis/<job>` for a particular one. It combines
 with `--lan` so the phone can be used at the same time.
+
+## Temperature and humidity (SHT40 on the ESP32)
+
+The SHT40 is read by the ESP32, which prints one line per second over USB at 115200 baud:
+`<millis>,<°C>,<%RH>,`. The Arduino sketch is kept in `firmware/sht40_logger/`.
+
+1. Plug the ESP32 into the Mac by USB before the session. Close the Arduino IDE's Serial Monitor
+   (only one program can read the port).
+2. **Start KinetiFlow Phone.command** also starts the logger. By hand:
+   `.venv/bin/python scripts/sht40_logger.py` (Control-C stops it). Quick check without
+   writing anything: `.venv/bin/python scripts/sht40_logger.py --check`.
+3. Readings are stamped with the Mac's clock and appended to `data/env_logs/sht40_<date>.csv`
+   (`unix_time_s, local_time, esp_millis, temperature_c, relative_humidity_pct`). The terminal
+   prints a reading once a minute. Unplugging and replugging the board is handled.
+
+When a cassette is analysed, the Mac takes the video's recording start (the iPhone's creation date,
+or the MOV/MP4 creation time) plus the application time and the endpoint, and summarises the SHT40
+readings in that window (`phone_capture/ambient.py`). The run's `summary.json` gets
+`ambient_sensor` (mean, min, max, number of readings, coverage, the window and the log file). If
+temperature or humidity were left blank and at least 80% of the window has readings, they are
+filled with the window means; values typed by hand are kept. The result screen shows them under
+the settings. Phone and Mac must both set their clocks automatically. Repeated copies of a line
+that the USB adapter sometimes delivers just after the port opens are dropped (same `millis`).
 
 ## Troubleshooting
 
@@ -270,23 +286,23 @@ with `--lan` so the phone can be used at the same time.
 |---|---|
 | "Access link missing or out of date" | Scan the QR code on the Mac again. The token was changed with `--new-token`, or the link was typed without it. |
 | Certificate warning, or the home-screen app does not open | Install and fully trust the certificate (see above). On iPhone the "full trust" switch in Certificate Trust Settings is easy to miss. |
-| "HTTPS is not ready" when starting the server | Run `~/.local/bin/mkcert -install` once, or start with `--lan --http`. |
+| "HTTPS is not ready" when starting the server | Run `mkcert -install` once, or start with `--lan --http`. |
 | Phone cannot reach the Mac | Phone and Mac must be on the same Wi-Fi. Check the address in the QR code matches the Mac's Wi-Fi address (System Settings › Wi-Fi › Details). Restart the server after changing networks. |
 | Mac firewall prompt "accept incoming network connections?" | Click Allow. If you clicked Deny: System Settings › Network › Firewall › Options, set Python to allow. |
 | IP changed | Restart the server and scan the new QR code (see "If the Mac's address changes"). |
 | "Port 8765 is already in use" | The server already runs in another Terminal window: close that one, or use `--port`. |
 | Upload stalled or "interrupted" | Usually the screen locked or Wi-Fi dropped. Tap Retry (the upload starts again from the beginning; a partial file is discarded, the phone still has the video). Keep the phone close to the Mac and the screen on. |
-| "This video could not be prepared" | Record with the phone's camera app; on iPhone set Camera › Formats › Most Compatible. For WebM files the Mac needs ffmpeg (Rosetta). |
+| "This video could not be prepared" | Record with the phone's camera app; on iPhone set Camera › Formats › Most Compatible. For WebM files the Mac needs ffmpeg. |
 
 ## Files
 
 | File | What it does |
 |---|---|
 | `server.py` | The web server. `--lan` adds the phone app, the token check and HTTPS. |
-| `Start KinetiFlow Phone.command` | Double-click launcher: LAN mode (HTTPS if possible, else HTTP), opens the Mac page, keeps the Mac awake. |
-| `FAIR_CHECKLIST.md` | One-page setup and demo script for the booth. |
+| `Start KinetiFlow Phone.command` | Double-click launcher: LAN mode over HTTP, starts the SHT40 logger, opens the Mac page, keeps the Mac awake. |
+| `ambient.py` | Summarises the SHT40 log over each cassette's application-to-endpoint window and attaches it to the analysis metadata. |
 | `lan.py` | Finds the Mac's Wi-Fi address, keeps the access token, makes the certificate with mkcert, draws QR codes. |
-| `auto_detect.py` | app-auto: runs the automatic batch detector (`src/auto_batch_core.py` with `src/auto_*.py` and `templates/`) on the prepared video, decides when hand drawing is needed, and draws the check pictures. |
+| `auto_detect.py` | Runs the automatic batch detector (`src/auto_batch_core.py` with `src/auto_*.py` and `templates/`) on the prepared video, decides when hand drawing is needed, and draws the check pictures. |
 | `regions.py` | Sends video frames to the phone as JPEG (same decoder and timestamps as the analysis), checks the four regions with the analysis's own overlap rule, and stores templates as fractions of the frame. |
 | `recording_profile.json` | Protocol presets (NS1 study, 20-min pilot), the study-quality limits for received videos, and the in-app recorder's settings. Checked at start-up; built-in defaults are used if it is broken. |
 | `uploads.py` | Resumable chunked uploads: checks each 8 MiB piece's SHA-256, writes it in place, reports missing pieces, recognises a file chosen again, and moves the finished file into its run folder. |
@@ -295,7 +311,7 @@ with `--lan` so the phone can be used at the same time.
 | `static/replay.js` | Replay: the saved curve building up beside the video frames (saved outputs only). |
 | `static/result.js` | Run details, the analysing screen, the result screen with the contrast chart, and the list of recent recordings. |
 | `static/sha256.js` | SHA-256 of upload pieces: the browser's own on HTTPS, a small standard implementation on plain HTTP. |
-| `static/auto.js` | app-auto: the "Check the boxes" screen with the OK button, and the way into hand drawing (main path when the detector is not sure, "Boxes wrong? Draw by hand" otherwise). |
+| `static/auto.js` | The "Check the boxes" screen with the OK button, and the way into hand drawing (main path when the detector is not sure, "Boxes wrong? Draw by hand" otherwise). |
 | `static/regions.js` | The hand-drawing fallback: region and application-time screens, frame viewer with zoom, finger drawing, templates. |
 | `static/icon-*.png`, `apple-touch-icon.png` | Home-screen icons. The manifest is generated by `server.py`. |
 | `.lan/` (git-ignored) | Token and certificates. Never commit or share it. |

@@ -24,7 +24,7 @@ function setNote(el, text, state) {
   el.className = 'card note ' + (state || '');
 }
 
-// ------------------------------------------------------------------ what this phone supports
+// What this phone supports
 // Checked once at start-up so that unsupported features are never offered (brief section 5).
 function detectCapabilities() {
   const md = navigator.mediaDevices;
@@ -49,9 +49,6 @@ function detectCapabilities() {
 function showCapabilities(caps) {
   const rows = [
     ['Phone camera app path', true],
-    ['Secure connection (HTTPS)', caps.secureContext],
-    ['Camera access from the page', caps.camera && caps.secureContext],
-    ['In-app recording (MediaRecorder)', caps.mediaRecorder && caps.recordingTypes.length > 0],
     ['Keep screen on (Wake Lock)', caps.wakeLock],
     ['Opened from home screen', caps.standalone],
   ];
@@ -65,10 +62,6 @@ function showCapabilities(caps) {
     li.lastChild.textContent = ok ? 'yes' : 'no';
     list.append(li);
   }
-  const extra = document.createElement('li');
-  extra.innerHTML = '<span>Recording formats</span><span></span>';
-  extra.lastChild.textContent = caps.recordingTypes.join(', ') || 'none';
-  list.append(extra);
   if (caps.iosVersion) {
     const ios = document.createElement('li');
     ios.innerHTML = '<span>iOS version</span><span></span>';
@@ -77,7 +70,7 @@ function showCapabilities(caps) {
   }
 }
 
-// ------------------------------------------------------------------ screens
+// Screens
 function show(screen) {
   for (const el of document.querySelectorAll('.screen')) el.classList.toggle('hidden', el.id !== 'screen-' + screen);
   document.body.classList.toggle('wide', screen === 'replay');   // Replay uses the width of a Mac screen
@@ -96,7 +89,7 @@ async function keepAwake(on) {
   } catch (_) { wakeLock = null; }
 }
 
-// ------------------------------------------------------------------ C: native camera / existing video
+// Native camera / existing video
 let currentUpload = null;   // {file, method, cancelled, xhr}
 
 function pickFile(input, method) {
@@ -223,7 +216,7 @@ function uploadFailed(message, canRetry) {
   $('upload-retry').classList.toggle('hidden', !canRetry);
 }
 
-// After the upload the Mac checks the video and, if needed, repackages a copy; then (app-auto) it
+// After the upload the Mac checks the video and, if needed, repackages a copy; then it
 // finds the cassettes, their boxes and start times. Poll until both are done.
 async function openRun(runId) {
   STATE.runId = runId;
@@ -279,7 +272,7 @@ function showPrepared(settings) {
   const steps = $('prep-steps');
   steps.replaceChildren(...(prep.steps || []).map(text => { const li = document.createElement('li'); li.textContent = text; return li; }));
   $('prep-details').classList.remove('hidden');
-  // app-auto: the button appears once the Mac has looked for the cassettes (found or not).
+  // The button appears once the Mac has looked for the cassettes (found or not).
   const auto = settings.auto_regions || {};
   const note = $('prep-auto');
   note.classList.toggle('hidden', !ok || !auto.status);
@@ -293,7 +286,7 @@ function showPrepared(settings) {
   $('prep-next').classList.toggle('hidden', !(ok && ['done', 'failed'].includes(auto.status) && typeof window.startAuto === 'function'));
 }
 
-// ------------------------------------------------------------------ start-up
+// Start-up
 const CAPS = detectCapabilities();
 
 async function start() {
@@ -311,7 +304,7 @@ async function start() {
     STATE.maxUploadBytes = info.max_upload_bytes || STATE.maxUploadBytes;
     STATE.chunkBytes = info.upload_chunk_bytes || STATE.chunkBytes;
     // Plain HTTP is a supported mode: the phone camera app path needs nothing more.
-    const how = info.https ? 'over HTTPS' : 'over plain HTTP. The phone camera app path works fully';
+    const how = info.https ? 'over HTTPS' : '(local Wi-Fi)';
     setNote($('connection'), `Connected to the Mac ${how}.`, 'ok');
     $('cert-card').classList.toggle('hidden', !info.certificate_available);
   } catch (error) {

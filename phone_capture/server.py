@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(HERE))
+import ambient  # noqa: E402  (phone_capture/ambient.py)
 import lan  # noqa: E402  (phone_capture/lan.py)
 import recording  # noqa: E402  (phone_capture/recording.py)
 import regions  # noqa: E402  (phone_capture/regions.py)
@@ -67,7 +68,7 @@ def analysis_settings(values: dict) -> dict:
 
 
 def run_analysis(source: Path, output_root: Path, job_id: str, rois: dict, settings: dict, metadata: dict,
-                 extra_files=()) -> dict:
+                 extra_files=(), original: Path | None = None) -> dict:
     """Run the unchanged `pilot_analysis.analyze_recording` and bundle its outputs in a ZIP.
 
     Used by both the desktop page and the phone app, so both write the same files to
@@ -75,6 +76,9 @@ def run_analysis(source: Path, output_root: Path, job_id: str, rois: dict, setti
     and region picture) to the ZIP only.
     """
     from pilot_analysis import analyze_recording
+    # SHT40 readings for the application-to-endpoint window (only if a log exists; see ambient.py).
+    # `original` keeps the phone's creation time when the analysis reads a repackaged copy.
+    metadata = ambient.attach(metadata, original or source, settings["reaction_start_s"], settings["endpoint_s"])
     result = analyze_recording(source, source.parent / "analysis" / job_id, metadata=metadata, **rois, **settings)
     # Keep trace and summary neighbours when students transfer the
     # results. Ordinary individual browser downloads rename files.
@@ -134,13 +138,13 @@ class PilotServer(ThreadingHTTPServer):
         self.https = False
         self.preparing: set[str] = set()    # phone runs whose video is being checked/prepared
         self.analysing: set[str] = set()    # phone runs with an analysis in progress
-        self.detecting: set[str] = set()    # phone runs whose cassettes and boxes are being found (app-auto)
+        self.detecting: set[str] = set()    # phone runs whose cassettes and boxes are being found
         self.profile = recording.load_profile()
         # Phone-app state that is not a recording (templates, unfinished uploads): data/phone_app/.
         self.state_dir = self.output_root.parent / "phone_app"
         self.chunked = uploads.UploadStore(self.state_dir)   # resumable phone uploads (desktop uses self.uploads)
 
-    # ------------------------------------------------------------ phone runs
+    # Phone runs
 
     def run_folder(self, run_id: str) -> Path:
         """Folder of a phone run (data/pilot_recordings/<id>/), checked to be one of ours."""
@@ -203,7 +207,7 @@ class PilotServer(ThreadingHTTPServer):
                     "browser_file_type": meta.get("type"), "browser_last_modified": meta.get("last_modified")}
         return self.new_phone_run(folder, saved, meta["method"], meta["name"], user_agent, transfer)
 
-    # ------------------------------------------------------------ saved analyses (phone and desktop runs)
+    # Saved analyses (phone and desktop runs)
 
     def saved_job(self, run_id: str, job_id: str) -> Path:
         """analysis/<job>/ of any run folder (phone or desktop page) that holds a finished analysis."""
@@ -269,7 +273,7 @@ class PilotServer(ThreadingHTTPServer):
                     "steps": [f"Preparation failed: {exc}"]}
         prep["finished_utc"] = recording.utc_now()
         settings["preparation"] = prep
-        if prep.get("status") == "ready":   # app-auto: find the cassettes next (marked here, so no gap in between)
+        if prep.get("status") == "ready":   # find the cassettes next (marked here, so no gap in between)
             settings["auto_regions"] = {"status": "detecting", "started_utc": recording.utc_now()}
         recording.write_settings(folder, settings)
         print(f"Phone run {run_id[:8]}: {prep['message']}", flush=True)
@@ -277,8 +281,6 @@ class PilotServer(ThreadingHTTPServer):
             self.preparing.discard(run_id)
         if prep.get("status") == "ready":
             self.start_detection(run_id)
-
-    # ------------------------------------------------------------ app-auto: cassettes, boxes and starts
 
     def start_detection(self, run_id: str) -> None:
         """Find the cassettes, their boxes and start times in the background (phone_capture/auto_detect.py)."""
@@ -397,7 +399,8 @@ class PilotServer(ThreadingHTTPServer):
     def _analyse(self, run_id: str, request_id: str) -> None:
         folder = self.output_root / run_id
         try:
-            entry = next(a for a in recording.read_settings(folder)["analyses"] if a["request_id"] == request_id)
+            settings_now = recording.read_settings(folder)
+            entry = next(a for a in settings_now["analyses"] if a["request_id"] == request_id)
             source = folder / entry["source_file"]
             extras = [folder / recording.SETTINGS_FILE, folder / entry["regions_picture"]]
             for index, cassette in enumerate(entry["cassettes"]):
@@ -408,7 +411,8 @@ class PilotServer(ThreadingHTTPServer):
                 rois = {name + "_roi": tuple(cassette["rois_xywh"][name]) for name in regions.REGION_NAMES}
                 try:
                     job = run_analysis(source, self.output_root, cassette["job_id"], rois, cassette["settings"],
-                                       cassette["metadata"], extra_files=extras)
+                                       cassette["metadata"], extra_files=extras,
+                                       original=folder / settings_now["original"]["file"])
                     summary = job["summary"]
                     result = {"status": "complete", "outputs": job["outputs"],
                               "recording_status": summary.get("recording_status")}
@@ -464,7 +468,7 @@ class PilotHandler(BaseHTTPRequestHandler):
             self._cookie_to_set = None
         super().end_headers()
 
-    # ------------------------------------------------------------ access token (LAN mode)
+    # Access token (LAN mode)
 
     def authorized(self) -> bool:
         """In LAN mode every request must carry the token: in the URL (?t=), a header or a cookie."""
@@ -494,7 +498,7 @@ class PilotHandler(BaseHTTPRequestHandler):
         else:
             self.json_response({"error": "Access token missing or wrong. Scan the QR code on the Mac again."}, 403)
 
-    # ------------------------------------------------------------ responses
+    # Responses
 
     def send_bytes(self, payload: bytes, content_type: str, status=200, headers: dict | None = None):
         self.send_response(status)
@@ -706,7 +710,7 @@ class PilotHandler(BaseHTTPRequestHandler):
             target.unlink(missing_ok=True)
             raise
 
-    # ------------------------------------------------------------ phone app: native-camera upload (feature C)
+    # Phone app: native-camera upload (feature C)
 
     def phone_upload(self):
         """Save a video chosen or recorded on the phone as a new run, then prepare it in the background."""
@@ -754,7 +758,7 @@ class PilotHandler(BaseHTTPRequestHandler):
             return self.json_response({"error": str(exc)}, 400)
         self.json_response({"error": "Not found"}, 404)
 
-    # ------------------------------------------------------------ phone app: regions (feature D)
+    # Phone app: regions (feature D)
 
     def phone_frame(self, run_id, t, max_width, crop, quality, job=None):
         """One video frame as JPEG. Header X-Frame-Time gives its time in the video (seconds).
@@ -797,7 +801,7 @@ class PilotHandler(BaseHTTPRequestHandler):
             self.server.start_preparation(run_id)     # resumes if the server was restarted meanwhile
         elif settings["preparation"].get("status") == "ready" and run_id not in self.server.detecting and \
                 (settings.get("auto_regions") or {}).get("status", "detecting") == "detecting":
-            # never started (a run from before app-auto) or cut off by a server restart: (re)start it
+            # never started, or cut off by a server restart: (re)start it
             self.server.start_detection(run_id)
             settings = recording.read_settings(folder)
         if run_id not in self.server.analysing:

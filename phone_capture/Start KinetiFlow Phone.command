@@ -1,40 +1,44 @@
 #!/bin/bash
 # KinetiFlow phone app: double-click this file in Finder to start it.
 #
-# It starts the server in LAN mode (HTTPS if the mkcert certificate is set up, otherwise plain HTTP,
-# which fully supports the phone camera app), opens the Mac page with the QR code, and keeps the
-# Mac awake while the server runs (caffeinate). Close this window or press Control-C to stop.
+# It starts the server in LAN mode over plain HTTP (record with the phone's camera app, then upload),
+# starts the SHT40 logger, opens the Mac page with the QR code, and keeps the Mac awake while the
+# server runs (caffeinate). Close this window or press Control-C to stop.
 
 cd "$(dirname "$0")/.." || exit 1
-PY=".venv-review/bin/python"
-
 pause() { echo; read -r -p "Press Return to close this window." _; }
 
-if [ ! -x "$PY" ]; then
-  echo "The Python environment .venv-review was not found in $(pwd)."
-  echo "See phone_capture/PHONE_APP.md, one-time setup."
+PY=""
+for candidate in .venv/bin/python .venv-review/bin/python; do
+  if [ -x "$candidate" ]; then PY="$candidate"; break; fi
+done
+if [ -z "$PY" ]; then
+  echo "No Python environment (.venv) found in $(pwd)."
+  echo "See the setup steps in README.md."
   pause; exit 1
 fi
 
-# HTTPS is possible when mkcert and its certificate authority exist (same check the server uses).
-if "$PY" -c 'import sys; sys.path.insert(0, "phone_capture"); import lan
-m = lan.find_mkcert(); lan.ca_certificate(m) if m else sys.exit(1)' 2>/dev/null; then
-  MODE=(--lan)
-  echo "Starting the KinetiFlow phone app over HTTPS…"
-else
-  MODE=(--lan --http)
-  echo "Starting the KinetiFlow phone app over plain HTTP (the certificate is not set up)."
-  echo "The phone camera app path works fully; in-app recording would need HTTPS."
-fi
+# Plain HTTP, always: the phone records with its own camera app and uploads the file, which needs
+# no certificate (no "connection is not private" warning on the phone). The access token in the QR
+# code is still required on every request. HTTPS (`server.py --lan`) is only needed for in-app
+# recording.
+MODE=(--lan --http)
+echo "Starting the KinetiFlow phone upload page…"
 echo
+
+# SHT40 temperature/humidity logger (ESP32 on USB). It waits quietly if the board is not plugged in,
+# and exits at once if another window already runs it. Readings go to data/env_logs/.
+"$PY" scripts/sht40_logger.py &
+LOGGER=$!
 
 "$PY" phone_capture/server.py "${MODE[@]}" --open "$@" &
 SERVER=$!
 # Keep the display and the Mac awake for as long as the server runs, then let it sleep again.
 caffeinate -dims -w "$SERVER" &
-trap 'kill "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null; echo; echo "Server stopped."; exit 0' INT TERM HUP
+trap 'kill "$LOGGER" 2>/dev/null; kill "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null; echo; echo "Server stopped."; exit 0' INT TERM HUP
 wait "$SERVER"
 STATUS=$?
+kill "$LOGGER" 2>/dev/null
 echo
 if [ "$STATUS" -ne 0 ]; then
   echo "The server stopped with an error (see the message above)."
