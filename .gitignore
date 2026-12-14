@@ -34,3 +34,25 @@ phone_capture/.lan/
 data/phone_app/
 *.pem
 *-key.pem
+
+# Secrets and local environment
+.env
+.env.*
+*.key
+*.p12
+
+# Build and tool output
+build/
+dist/
+*.egg-info/
+*.log
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local-only material kept out of the public repo
+auto_batch_out/
+recordings/
+*.pdf
+!docs/**/*.pdf

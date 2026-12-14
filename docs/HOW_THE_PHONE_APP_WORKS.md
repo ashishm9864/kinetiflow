@@ -1,7 +1,7 @@
 # How the KinetiFlow phone app works
 
 A plain-English explanation for the team, written so we can answer judges' questions. For setup and
-daily use see `phone_capture/PHONE_APP.md`; for the booth see `phone_capture/FAIR_CHECKLIST.md`.
+daily use see `phone_capture/PHONE_APP.md`.
 
 > Research prototype. Not a diagnostic test. Forecasting models are validated only on simulated data.
 

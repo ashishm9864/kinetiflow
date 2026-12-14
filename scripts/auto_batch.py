@@ -98,7 +98,7 @@ def box_check(out_dir: Path, folder_hashes: dict[Path, str], log=print) -> int:
 def copy_model_v2_results(out_dir: Path, run_dir: Path) -> None:
     """MODEL_V2_RESULTS.md next to the report (section 12 points to it). A changed copy is kept as
     MODEL_V2_RESULTS.before_<time>.md before it is replaced."""
-    src = ROOT / "MODEL_V2_RESULTS.md"
+    src = ROOT / "docs" / "MODEL_V2_RESULTS.md"
     if not src.exists():
         return
     text = src.read_text()
